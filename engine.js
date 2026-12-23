@@ -58,6 +58,7 @@ const Engine = (() => {
     maxWaited: 0,
     justOff: false,
   });
+  // id 等於陣列位置，所以不能從 players 刪人，要離開就改 status
   function create(list, courts) {
     return {
       players: list.map((p, i) => player(i, p.name, p.lv, p.status || 'in')),
@@ -70,7 +71,14 @@ const Engine = (() => {
   }
   const getPlayer = (s, id) => s.players[id];
   const active = (s) => s.players.filter((p) => p.status === 'in');
-  const onCourtIds = (s) => new Set(s.courts.flatMap((m) => (m ? [...m.a, ...m.b] : [])));
+  function onCourtIds(s) {
+    const ids = new Set();
+    for (const m of s.courts) {
+      if (!m) continue;
+      for (const id of [...m.a, ...m.b]) ids.add(id);
+    }
+    return ids;
+  }
   const waiting = (s) => {
     const onCourt = onCourtIds(s);
     return active(s).filter((p) => !onCourt.has(p.id));
@@ -87,7 +95,7 @@ const Engine = (() => {
       const diff = Math.abs(q[a].lv + q[b].lv - q[c].lv - q[d].lv);
       const mates = (s.mate[key(q[a].id, q[b].id)] || 0) + (s.mate[key(q[c].id, q[d].id)] || 0);
       const option = {
-        bad: +(diff > MAX_DIFF),
+        bad: diff > MAX_DIFF ? 1 : 0,
         cost: 2 * diff ** 1.5 + 4 * mates,
         diff,
         a: [q[a].id, q[b].id],
@@ -97,32 +105,35 @@ const Engine = (() => {
     }
     return best;
   }
+  // 回傳 { bad: 違規數, soft: 軟性扣分 }
   function matchCost(s, q) {
-    // [違規?, 扣分]
     const teams = split(s, q),
       lv = q.map((p) => p.lv);
     let soft = teams.cost + 3 * Math.max(0, Math.max(...lv) - Math.min(...lv) - 1) ** 2;
     for (let i = 0; i < 4; i++)
       for (let j = i + 1; j < 4; j++) soft += 3 * (s.met[key(q[i].id, q[j].id)] || 0) ** 1.5;
-    return [teams.bad, soft];
+    return { bad: teams.bad, soft };
   }
 
   // ---------- 預看：這輪剩下的人配不配得起來 ----------
+  // rest：這輪還沒上場、扣掉這組之後剩下的人。回傳 { bad, soft }，格式同 matchCost
   function lookahead(rest, cost) {
     const n = rest.length;
-    if (n < 4 || n > 8) return [0, 0];
+    if (n < 4 || n > 8) return { bad: 0, soft: 0 };
     if (n === 4) return cost(rest);
-    let best = [9, 1e9];
+    let best = { bad: 9, soft: 1e9 };
     const keepBetter = (c) => {
-      if (c[0] < best[0] || (c[0] === best[0] && c[1] < best[1])) best = c;
+      if (c.bad < best.bad || (c.bad === best.bad && c.soft < best.soft)) best = c;
     };
     if (n === 8) {
       for (let i = 1; i < 8; i++)
         for (let j = i + 1; j < 8; j++)
           for (let k = j + 1; k < 8; k++) {
-            const first = cost([rest[0], rest[i], rest[j], rest[k]]),
-              second = cost(rest.filter((_, z) => z && z !== i && z !== j && z !== k));
-            keepBetter([first[0] + second[0], first[1] + second[1]]);
+            // 第一場固定含 rest[0]，再挑 i、j、k；其餘四人是第二場
+            const firstIdx = [0, i, j, k];
+            const first = cost(firstIdx.map((z) => rest[z])),
+              second = cost(rest.filter((_, z) => !firstIdx.includes(z)));
+            keepBetter({ bad: first.bad + second.bad, soft: first.soft + second.soft });
           }
     } else {
       // 5~7 人：至少要湊得出一場好的
@@ -157,7 +168,7 @@ const Engine = (() => {
       const j = Math.floor(Math.random() * (i + 1));
       [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
     }
-    // 人太多時只看最該上場的 24 人，免得組合爆炸
+    // 場下超過 24 人時，先留下場數少、等得久的 24 人當候選，組合數才不會太多
     if (candidates.length > 24)
       candidates = candidates.sort((x, y) => x.fairCount - y.fairCount || y.waited - x.waited).slice(0, 24);
     const base = [...must.map((id) => getPlayer(s, id)), ...forced]; // 已經確定要上場的人
@@ -216,13 +227,13 @@ const Engine = (() => {
       if (best && gap === best[0] && over > best[1]) return;
 
       // 3、4. 這場的等級違規和軟性扣分，一輪快結束時再加上剩下的人
-      let [bad, soft] = cachedMatchCost(q);
+      let { bad, soft } = cachedMatchCost(q);
       soft += again * AGAIN;
       if (notPlayedThisRound.length <= 12) {
         const left = notPlayedThisRound.filter((p) => !inQ(p));
-        const [leftBad, leftSoft] = lookahead(left, cachedMatchCost);
-        bad += leftBad;
-        soft += leftSoft;
+        const leftover = lookahead(left, cachedMatchCost);
+        bad += leftover.bad;
+        soft += leftover.soft;
       }
 
       const score = [gap, over, bad, soft];
