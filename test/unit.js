@@ -100,6 +100,11 @@ const tests = {
     assert.equal(s.players.reduce((n, p) => n + p.real, 0), 16);
   },
 
+  '首輪開完，所有人的最久等待都是 0'() {
+    const s = night(32, 4);
+    for (const p of s.players) assert.ok(!p.mw, p.name + ' 的 mw 是 ' + p.mw);
+  },
+
   '人數不足時場地留空'() {
     const s = night(4, 1);
     s.players.slice(0, 1).forEach((p) => (p.status = 'pause'));

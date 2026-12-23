@@ -275,15 +275,13 @@ const Engine = (() => {
   function start(s, order, now) {
     // 首輪：照報到順序
     for (let c = 0; c < s.on.length && order.length >= 4 * (c + 1); c++) {
-      const ids = order.slice(4 * c, 4 * c + 4),
-        sp = split(
-          s,
-          ids.map((id) => P(s, id)),
-        );
+      const ids = order.slice(4 * c, 4 * c + 4);
       begin(s, c, ids, now);
     }
+    // 首輪是同時開打的，begin() 途中累加的等待不算數
     for (const p of s.players) {
       p.w = 0;
+      p.mw = 0;
     }
     refreshNext(s);
   }
