@@ -107,12 +107,12 @@
     const s = A.s,
       d = A.asc ? 1 : -1;
     return s.players
-      .filter((p) => p.status === 'in' || p.real)
+      .filter((p) => p.status === 'in' || p.playedCount)
       .map((p) => ({
         ...p,
         met: Object.keys(s.met).filter((k) => s.met[k] > 0 && k.split('-').includes(String(p.id))).length,
       }))
-      .sort((a, b) => d * (a.real - b.real) || a.id - b.id);
+      .sort((a, b) => d * (a.playedCount - b.playedCount) || a.id - b.id);
   }
   function render() {
     const s = A.s;
@@ -131,17 +131,17 @@
     }
     const act = Engine.active(s),
       w = Engine.waiting(s),
-      cap = Engine.waitCap(s),
+      cap = Engine.maxWait(s),
       now = Date.now();
     $('sub').textContent =
-      `在場 ${act.length} 人，${s.on.length} 面場，已開 ${s.log.length + s.on.filter((x) => x).length} 場`;
+      `在場 ${act.length} 人，${s.courts.length} 面場，已開 ${s.log.length + s.courts.filter((x) => x).length} 場`;
     if (s.next) {
-      const sp = Engine.split(s, s.next.map(N));
-      $('nextt').innerHTML = `${names(sp.a)}<i>對</i>${names(sp.b)}`;
+      const teams = Engine.split(s, s.next.map(N));
+      $('nextt').innerHTML = `${names(teams.a)}<i>對</i>${names(teams.b)}`;
     } else
       $('nextt').textContent =
-        w.length >= 4 || s.on.some((x) => x) ? '場下人不多，有場打完再決定' : '人數不足';
-    $('courts').innerHTML = s.on
+        w.length >= 4 || s.courts.some((x) => x) ? '場下人不多，有場打完再決定' : '人數不足';
+    $('courts').innerHTML = s.courts
       .map((m, c) => {
         const l = s.label[c];
         if (!m)
@@ -155,18 +155,18 @@
     const nx = new Set(s.next || []);
     $('wait').innerHTML =
       [...w]
-        .sort((a, b) => nx.has(b.id) - nx.has(a.id) || b.w - a.w)
+        .sort((a, b) => nx.has(b.id) - nx.has(a.id) || b.waited - a.waited)
         .map(
           (p) =>
-            `<span class="${p.w >= cap ? 'hot' : ''}">${esc(p.name)}<small>${nx.has(p.id) ? '預備' : p.rest ? '剛下場' : '等了 ' + p.w + ' 場'}</small></span>`,
+            `<span class="${p.waited >= cap ? 'hot' : ''}">${esc(p.name)}<small>${nx.has(p.id) ? '預備' : p.justOff ? '剛下場' : '等了 ' + p.waited + ' 場'}</small></span>`,
         )
         .join('') || '<p class="dim">沒有人在等</p>';
-    const on = Engine.playing(s);
+    const on = Engine.onCourtIds(s);
     $('list').innerHTML = [...s.players]
       .sort((a, b) => (a.status !== 'in') - (b.status !== 'in') || a.id - b.id)
       .map(
         (p) =>
-          `<div class="li ${p.status === 'in' ? '' : 'off'}"><button data-act="edit" data-i="${p.id}" style="border:0;background:none;text-align:left;padding:4px 0"><b>${esc(p.name)}</b> <span class="dim">${p.lv} 級，${p.status === 'late' ? '還沒到' : p.status !== 'in' ? '暫停' : on.has(p.id) ? '場上' : '等了 ' + p.w + ' 場'}</span></button><span class="n">${p.real}<small> 場</small></span>${p.status === 'in' ? `<button data-act="pause" data-i="${p.id}" ${on.has(p.id) ? 'disabled' : ''}>暫停</button>` : `<button class="go" data-act="back" data-i="${p.id}">${p.status === 'late' ? '到了' : '回來'}</button>`}</div>`,
+          `<div class="li ${p.status === 'in' ? '' : 'off'}"><button data-act="edit" data-i="${p.id}" style="border:0;background:none;text-align:left;padding:4px 0"><b>${esc(p.name)}</b> <span class="dim">${p.lv} 級，${p.status === 'late' ? '還沒到' : p.status !== 'in' ? '暫停' : on.has(p.id) ? '場上' : '等了 ' + p.waited + ' 場'}</span></button><span class="n">${p.playedCount}<small> 場</small></span>${p.status === 'in' ? `<button data-act="pause" data-i="${p.id}" ${on.has(p.id) ? 'disabled' : ''}>暫停</button>` : `<button class="go" data-act="back" data-i="${p.id}">${p.status === 'late' ? '到了' : '回來'}</button>`}</div>`,
       )
       .join('');
     $('backup').innerHTML = s.backup.length
@@ -175,11 +175,11 @@
           .map((b, i) => `<button data-act="bk" data-i="${i}">${esc(b.name)} ${b.lv ?? ''}</button>`)
           .join('')
       : '';
-    const pl = act.filter((p) => p.real),
+    const pl = act.filter((p) => p.playedCount),
       met = pl.map(
         (p) => Object.keys(s.met).filter((k) => s.met[k] > 0 && k.split('-').includes(String(p.id))).length,
       );
-    const re = act.map((p) => p.real);
+    const re = act.map((p) => p.playedCount);
     $('stat').innerHTML = [
       [s.log.length, '場已打完'],
       [re.length ? `${Math.min(...re)}–${Math.max(...re)}` : '0', '每人上場次數'],
@@ -188,7 +188,7 @@
       .map(([a, b]) => `<div><b>${a}</b><span class="dim">${b}</span></div>`)
       .join('');
     const st = stats(),
-      top = Math.max(1, ...st.map((p) => p.real));
+      top = Math.max(1, ...st.map((p) => p.playedCount));
     $('sort').textContent = A.asc ? '目前：少到多' : '目前：多到少';
     const ct = {};
     re.forEach((n) => (ct[n] = (ct[n] || 0) + 1));
@@ -202,7 +202,7 @@
     $('bars').innerHTML = st
       .map(
         (p) =>
-          `<div class="br"><b>${esc(p.name)}</b><span><i style="width:${(p.real / top) * 100}%"></i></span><strong>${p.real} 場</strong><small>${p.lv} 級，同場過 ${p.met} 人，最久等 ${Math.max(p.mw || 0, p.w)} 場${p.status === 'in' ? '' : '，暫停中'}</small></div>`,
+          `<div class="br"><b>${esc(p.name)}</b><span><i style="width:${(p.playedCount / top) * 100}%"></i></span><strong>${p.playedCount} 場</strong><small>${p.lv} 級，同場過 ${p.met} 人，最久等 ${Math.max(p.maxWaited, p.waited)} 場${p.status === 'in' ? '' : '，暫停中'}</small></div>`,
       )
       .join('');
     $('log').innerHTML =
@@ -223,8 +223,8 @@
   function free(c) {
     const s = A.s;
     mark();
-    if (s.on[c]) Engine.release(s, c, Date.now());
-    s.on.splice(c, 1);
+    if (s.courts[c]) Engine.release(s, c, Date.now());
+    s.courts.splice(c, 1);
     s.label.splice(c, 1);
     lock = {};
     Engine.refreshNext(s);
@@ -284,7 +284,7 @@
         u.players.map((p, i) => ({ name: p.name, lv: p.lv, status: u.order.includes(i) ? 'in' : 'late' })),
         u.courts,
       );
-      A.s.label = A.s.on.map((_, i) => i + 1);
+      A.s.label = A.s.courts.map((_, i) => i + 1);
       A.s.backup = u.backup;
       Engine.start(A.s, u.order, Date.now());
       A.undo = [];
@@ -339,15 +339,15 @@
     },
     drop(d) {
       $('dlg').open && $('dlg').close();
-      if (A.s.on.length < 2) return toast('至少要留一面場');
+      if (A.s.courts.length < 2) return toast('至少要留一面場');
       free(+d.c);
     },
     addcourt() {
       const s = A.s;
       mark();
-      s.on.push(null);
+      s.courts.push(null);
       s.label.push(Math.max(...s.label) + 1);
-      if (Engine.waiting(s).filter((p) => !p.rest).length >= 4) Engine.fill(s, s.on.length - 1, Date.now());
+      if (Engine.waiting(s).filter((p) => !p.justOff).length >= 4) Engine.fill(s, s.courts.length - 1, Date.now());
     },
     pause(d) {
       mark();
@@ -404,7 +404,7 @@
     again() {
       const s = A.s;
       A.set = {
-        courts: s.on.length,
+        courts: s.courts.length,
         players: s.players.map((p) => ({ name: p.name, lv: p.lv })),
         backup: s.backup,
         order: [],
@@ -426,7 +426,7 @@
         navigator.clipboard?.writeText(
           '上場次數\n' +
             stats()
-              .map((p) => `${p.name} ${p.real} 場`)
+              .map((p) => `${p.name} ${p.playedCount} 場`)
               .join('\n'),
         ) || Promise.reject()
       ).then(
@@ -437,7 +437,7 @@
     copy() {
       const s = A.s,
         t = (m) => `${m.a.map((i) => N(i).name).join('、')} 對 ${m.b.map((i) => N(i).name).join('、')}`;
-      const x = s.on.map((m, c) => m && `${s.label[c]} 場：${t(m)}`).filter(Boolean);
+      const x = s.courts.map((m, c) => m && `${s.label[c]} 場：${t(m)}`).filter(Boolean);
       if (s.next) x.push('下一組：' + t(Engine.split(s, s.next.map(N))));
       (navigator.clipboard?.writeText(x.join('\n')) || Promise.reject()).then(
         () => toast('已複製，可以貼到 LINE'),

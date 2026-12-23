@@ -67,18 +67,18 @@ const tests = {
     const s = night(20, 4);
     for (let i = 0; i < 40; i++) {
       Engine.finish(s, i % 4, i);
-      assert.equal(new Set(s.on.flatMap((m) => [...m.a, ...m.b])).size, 16);
+      assert.equal(new Set(s.courts.flatMap((m) => [...m.a, ...m.b])).size, 16);
     }
   },
 
   '遲到的人從當時最少的場數開始'() {
     const s = night(16, 2);
     for (let i = 0; i < 12; i++) Engine.finish(s, i % 2, i);
-    const least = Math.min(...Engine.active(s).map((p) => p.g));
+    const least = Math.min(...Engine.active(s).map((p) => p.fairCount));
     assert.ok(least > 0);
     const p = Engine.add(s, '遲到', 5);
-    assert.equal(p.g, least);
-    assert.equal(p.real, 0);
+    assert.equal(p.fairCount, least);
+    assert.equal(p.playedCount, 0);
   },
 
   '暫停的人不會被排到'() {
@@ -93,23 +93,23 @@ const tests = {
 
   '換人：被換下的人這場不算，補上的人算'() {
     const s = night(32, 4);
-    const out = s.on[0].a[0];
+    const out = s.courts[0].a[0];
     assert.ok(Engine.swap(s, 0, out, false, 1));
     assert.ok(!onCourt(s, 0).includes(out));
-    assert.equal(s.players[out].real, 0);
-    assert.equal(s.players.reduce((n, p) => n + p.real, 0), 16);
+    assert.equal(s.players[out].playedCount, 0);
+    assert.equal(s.players.reduce((n, p) => n + p.playedCount, 0), 16);
   },
 
   '首輪開完，所有人的最久等待都是 0'() {
     const s = night(32, 4);
-    for (const p of s.players) assert.ok(!p.mw, p.name + ' 的 mw 是 ' + p.mw);
+    for (const p of s.players) assert.equal(p.maxWaited, 0, p.name);
   },
 
   '人數不足時場地留空'() {
     const s = night(4, 1);
     s.players.slice(0, 1).forEach((p) => (p.status = 'pause'));
     assert.equal(Engine.finish(s, 0, 1), null);
-    assert.equal(s.on[0], null);
+    assert.equal(s.courts[0], null);
   },
 };
 
@@ -121,7 +121,7 @@ function night(people, courts) {
   return s;
 }
 function onCourt(s, c) {
-  return [...s.on[c].a, ...s.on[c].b].sort((a, b) => a - b);
+  return [...s.courts[c].a, ...s.courts[c].b].sort((a, b) => a - b);
 }
 
 let failed = 0;

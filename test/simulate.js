@@ -53,8 +53,8 @@ function randomChange(s, now) {
     if (paused) Engine.setStatus(s, paused.id, 'in');
   } else if (x < 0.85) Engine.add(s, 'late', pickOne(LEVELS));
   else {
-    const court = s.on.findIndex((m) => m);
-    Engine.swap(s, court, s.on[court].a[0], random() < 0.5, now);
+    const court = s.courts.findIndex((m) => m);
+    Engine.swap(s, court, s.courts[court].a[0], random() < 0.5, now);
   }
 }
 
@@ -64,21 +64,21 @@ function playNight({ people, courts, changes }) {
   Engine.start(s, shuffle(s.players.map((p) => p.id)), 0);
 
   const r = { matches: 0, gap: 0, wait: 0, level: 0, again: 0, longest: 0 };
-  const endsAt = s.on.map(matchMinutes);
+  const endsAt = s.courts.map(matchMinutes);
   for (;;) {
     const court = endsAt.indexOf(Math.min(...endsAt));
     const now = endsAt[court];
     if (now > 110) break;
     if (changes && random() < 0.15) randomChange(s, now);
 
-    const before = s.on[court] ? [...s.on[court].a, ...s.on[court].b] : [];
-    const cap = Engine.waitCap(s);
+    const before = s.courts[court] ? [...s.courts[court].a, ...s.courts[court].b] : [];
+    const cap = Engine.maxWait(s);
     const waits = Engine.finish(s, court, now);
     endsAt[court] = now + matchMinutes();
     if (!waits) continue;
 
-    const m = s.on[court];
-    const counts = Engine.active(s).map((p) => p.g);
+    const m = s.courts[court];
+    const counts = Engine.active(s).map((p) => p.fairCount);
     r.matches++;
     r.gap += Math.max(...counts) - Math.min(...counts) > 1;
     r.wait += waits.some((w) => w > cap);

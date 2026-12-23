@@ -1,4 +1,5 @@
 /* 羽球排場引擎：場地一空，試遍場下所有四人組合，選分數最低的 */
+// 縮寫：s 是整晚的狀態（create() 的回傳值），q 是一組四個人（player 物件的陣列）
 const Engine = (() => {
   const SPLITS = [
     [0, 1, 2, 3],
@@ -44,28 +45,39 @@ const Engine = (() => {
   }
 
   // ---------- 狀態 ----------
-  // g:公平場數  real:實際場數  w:下場後別人開了幾場  rest:剛下場還沒休息過
-  const player = (id, name, lv, status) => ({ id, name, lv, status, g: 0, real: 0, w: 0, rest: false });
+  // fairCount:排場用的場數  playedCount:實際場數  waited:下場後別人開了幾場
+  // maxWaited:當晚最久等過幾場  justOff:剛下場還沒休息過
+  const player = (id, name, lv, status) => ({
+    id,
+    name,
+    lv,
+    status,
+    fairCount: 0,
+    playedCount: 0,
+    waited: 0,
+    maxWaited: 0,
+    justOff: false,
+  });
   function create(list, courts) {
     return {
       players: list.map((p, i) => player(i, p.name, p.lv, p.status || 'in')),
-      on: Array(courts).fill(null),
+      courts: Array(courts).fill(null),
       met: {},
       mate: {},
       log: [],
       next: null,
     };
   }
-  const P = (s, id) => s.players[id];
+  const getPlayer = (s, id) => s.players[id];
   const active = (s) => s.players.filter((p) => p.status === 'in');
-  const playing = (s) => new Set(s.on.flatMap((m) => (m ? [...m.a, ...m.b] : [])));
+  const onCourtIds = (s) => new Set(s.courts.flatMap((m) => (m ? [...m.a, ...m.b] : [])));
   const waiting = (s) => {
-    const b = playing(s);
-    return active(s).filter((p) => !b.has(p.id));
+    const onCourt = onCourtIds(s);
+    return active(s).filter((p) => !onCourt.has(p.id));
   };
-  const minG = (s) => Math.min(...active(s).map((p) => p.g));
-  function waitCap(s) {
-    return Math.max(1, Math.ceil((active(s).length - 4 * s.on.length) / 4)) + 2;
+  const minFairCount = (s) => Math.min(...active(s).map((p) => p.fairCount));
+  function maxWait(s) {
+    return Math.max(1, Math.ceil((active(s).length - 4 * s.courts.length) / 4)) + 2;
   }
 
   // ---------- 分隊與軟性扣分 ----------
@@ -74,25 +86,25 @@ const Engine = (() => {
     for (const [a, b, c, d] of SPLITS) {
       const diff = Math.abs(q[a].lv + q[b].lv - q[c].lv - q[d].lv);
       const mates = (s.mate[key(q[a].id, q[b].id)] || 0) + (s.mate[key(q[c].id, q[d].id)] || 0);
-      const c0 = {
+      const option = {
         bad: +(diff > MAX_DIFF),
         cost: 2 * diff ** 1.5 + 4 * mates,
         diff,
         a: [q[a].id, q[b].id],
         b: [q[c].id, q[d].id],
       };
-      if (!best || c0.bad < best.bad || (c0.bad === best.bad && c0.cost < best.cost)) best = c0;
+      if (!best || option.bad < best.bad || (option.bad === best.bad && option.cost < best.cost)) best = option;
     }
     return best;
   }
   function matchCost(s, q) {
     // [違規?, 扣分]
-    const sp = split(s, q),
+    const teams = split(s, q),
       lv = q.map((p) => p.lv);
-    let soft = sp.cost + 3 * Math.max(0, Math.max(...lv) - Math.min(...lv) - 1) ** 2;
+    let soft = teams.cost + 3 * Math.max(0, Math.max(...lv) - Math.min(...lv) - 1) ** 2;
     for (let i = 0; i < 4; i++)
       for (let j = i + 1; j < 4; j++) soft += 3 * (s.met[key(q[i].id, q[j].id)] || 0) ** 1.5;
-    return [sp.bad, soft];
+    return [teams.bad, soft];
   }
 
   // ---------- 預看：這輪剩下的人配不配得起來 ----------
@@ -101,23 +113,23 @@ const Engine = (() => {
     if (n < 4 || n > 8) return [0, 0];
     if (n === 4) return cost(rest);
     let best = [9, 1e9];
-    const take = (c) => {
+    const keepBetter = (c) => {
       if (c[0] < best[0] || (c[0] === best[0] && c[1] < best[1])) best = c;
     };
     if (n === 8) {
       for (let i = 1; i < 8; i++)
         for (let j = i + 1; j < 8; j++)
           for (let k = j + 1; k < 8; k++) {
-            const x = cost([rest[0], rest[i], rest[j], rest[k]]),
-              y = cost(rest.filter((_, z) => z && z !== i && z !== j && z !== k));
-            take([x[0] + y[0], x[1] + y[1]]);
+            const first = cost([rest[0], rest[i], rest[j], rest[k]]),
+              second = cost(rest.filter((_, z) => z && z !== i && z !== j && z !== k));
+            keepBetter([first[0] + second[0], first[1] + second[1]]);
           }
     } else {
       // 5~7 人：至少要湊得出一場好的
       for (let i = 0; i < n; i++)
         for (let j = i + 1; j < n; j++)
           for (let k = j + 1; k < n; k++)
-            for (let l = k + 1; l < n; l++) take(cost([rest[i], rest[j], rest[k], rest[l]]));
+            for (let l = k + 1; l < n; l++) keepBetter(cost([rest[i], rest[j], rest[k], rest[l]]));
     }
     return best;
   }
@@ -128,34 +140,35 @@ const Engine = (() => {
     const wait = waiting(s).filter((p) => !must.includes(p.id));
     const need = 4 - must.length;
     const can = wait.filter((p) => !ban.includes(p.id));
-    let fresh = can.filter((p) => !p.rest),
-      tired = can.filter((p) => p.rest),
+    let candidates = can.filter((p) => !p.justOff),
+      tired = can.filter((p) => p.justOff),
       forced = [];
-    if (fresh.length < need) {
+    if (candidates.length < need) {
       // 休息夠的人不夠，才讓剛下場的補
-      if (fresh.length + tired.length < need) return null;
-      forced = fresh;
-      fresh = tired;
+      if (candidates.length + tired.length < need) return null;
+      forced = candidates;
+      candidates = tired;
     }
     // 場下只剩 4~5 個休息夠的人時，不放寬就會整晚同一組：允許最多 2 人連打，每人扣分
-    const mix = !forced.length && !must.length && fresh.length <= 5;
-    if (mix) fresh = [...fresh, ...tired];
+    const mix = !forced.length && !must.length && candidates.length <= 5;
+    if (mix) candidates = [...candidates, ...tired];
     // 洗牌：同分時才不會永遠偏好名單前面的人
-    for (let i = fresh.length - 1; i > 0; i--) {
+    for (let i = candidates.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
-      [fresh[i], fresh[j]] = [fresh[j], fresh[i]];
+      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
     }
     // 人太多時只看最該上場的 24 人，免得組合爆炸
-    if (fresh.length > 24) fresh = fresh.sort((x, y) => x.g - y.g || y.w - x.w).slice(0, 24);
-    const base = [...must.map((id) => P(s, id)), ...forced]; // 已經確定要上場的人
-    const act = active(s);
-    const least = minG(s); // 全體最少的場數，場上的人也算
-    const notPlayedThisRound = act.filter((p) => p.g === least);
-    const cap = waitCap(s); // 最多等幾場
+    if (candidates.length > 24)
+      candidates = candidates.sort((x, y) => x.fairCount - y.fairCount || y.waited - x.waited).slice(0, 24);
+    const base = [...must.map((id) => getPlayer(s, id)), ...forced]; // 已經確定要上場的人
+    const activePlayers = active(s);
+    const least = minFairCount(s); // 全體最少的場數，場上的人也算
+    const notPlayedThisRound = activePlayers.filter((p) => p.fairCount === least);
+    const cap = maxWait(s); // 最多等幾場
 
     // 預看會反覆算到同樣的四個人，所以記下來
     const cache = new Map();
-    const cost = (q) => {
+    const cachedMatchCost = (q) => {
       const ids = q.map((p) => p.id).sort((a, b) => a - b);
       const k = ids.join();
       if (!cache.has(k)) cache.set(k, matchCost(s, q));
@@ -174,13 +187,15 @@ const Engine = (() => {
     // 幫一組四個人打分，比目前最好的低就留下
     const consider = (q) => {
       const inQ = (p) => q.includes(p);
-      const again = mix ? q.filter((p) => p.rest).length : 0;
+      const again = mix ? q.filter((p) => p.justOff).length : 0;
       if (again > 2) return;
 
       // 1. 場數：選完之後，這四個人比最少的人多出幾場（多 1 場以內不算）
-      const leastAfter = notPlayedThisRound.every(inQ) ? Math.min(...act.map((p) => p.g + inQ(p))) : least;
+      const leastAfter = notPlayedThisRound.every(inQ)
+        ? Math.min(...activePlayers.map((p) => p.fairCount + inQ(p)))
+        : least;
       let gap = 0;
-      for (const p of q) gap += Math.max(0, p.g + 1 - leastAfter - 1);
+      for (const p of q) gap += Math.max(0, p.fairCount + 1 - leastAfter - 1);
       if (best && gap > best[0]) return; // 已經輸了，不用再算
 
       // 2. 等待：slack 是沒被選到的人還能再等幾場，0 代表下一場一定要上
@@ -188,7 +203,7 @@ const Engine = (() => {
       const deadline = Array(cap + 1).fill(0); // deadline[n]：slack 剛好是 n 的人數
       for (const p of wait) {
         if (inQ(p)) continue;
-        const slack = cap - p.w - 1;
+        const slack = cap - p.waited - 1;
         if (slack < 0) over++; // 已經超時
         deadline[Math.max(0, slack)]++;
       }
@@ -201,11 +216,11 @@ const Engine = (() => {
       if (best && gap === best[0] && over > best[1]) return;
 
       // 3、4. 這場的等級違規和軟性扣分，一輪快結束時再加上剩下的人
-      let [bad, soft] = cost(q);
+      let [bad, soft] = cachedMatchCost(q);
       soft += again * AGAIN;
       if (notPlayedThisRound.length <= 12) {
         const left = notPlayedThisRound.filter((p) => !inQ(p));
-        const [leftBad, leftSoft] = lookahead(left, cost);
+        const [leftBad, leftSoft] = lookahead(left, cachedMatchCost);
         bad += leftBad;
         soft += leftSoft;
       }
@@ -217,10 +232,10 @@ const Engine = (() => {
       }
     };
 
-    // 從 fresh 挑人補滿 4 個，試遍所有組合
+    // 從 candidates 挑人補滿 4 個，試遍所有組合
     const tryAll = (start, q) => {
       if (q.length === 4) return consider(q);
-      for (let i = start; i <= fresh.length - (4 - q.length); i++) tryAll(i + 1, [...q, fresh[i]]);
+      for (let i = start; i <= candidates.length - (4 - q.length); i++) tryAll(i + 1, [...q, candidates[i]]);
     };
     tryAll(0, base);
     return bestQ && bestQ.map((p) => p.id);
@@ -228,39 +243,41 @@ const Engine = (() => {
 
   // ---------- 動作 ----------
   function begin(s, court, ids, now) {
-    const q = ids.map((id) => P(s, id)),
-      sp = split(s, q),
+    const q = ids.map((id) => getPlayer(s, id)),
+      teams = split(s, q),
       inQ = new Set(ids);
     for (const p of waiting(s))
       if (!inQ.has(p.id)) {
-        p.w++;
-        p.rest = false;
+        p.waited++;
+        p.justOff = false;
       }
-    const waits = q.map((p) => p.w);
+    const waits = q.map((p) => p.waited);
     for (const p of q) {
-      p.g++;
-      p.real++;
-      p.mw = Math.max(p.mw || 0, p.w);
-      p.w = 0;
-      p.rest = false;
+      p.fairCount++;
+      p.playedCount++;
+      p.maxWaited = Math.max(p.maxWaited, p.waited);
+      p.waited = 0;
+      p.justOff = false;
     }
     for (let i = 0; i < 4; i++)
       for (let j = i + 1; j < 4; j++) {
         const k = key(ids[i], ids[j]);
         s.met[k] = (s.met[k] || 0) + 1;
       }
-    for (const t of [sp.a, sp.b]) {
+    for (const t of [teams.a, teams.b]) {
       const k = key(...t);
       s.mate[k] = (s.mate[k] || 0) + 1;
     }
-    s.on[court] = { a: sp.a, b: sp.b, t: now, diff: sp.diff };
+    s.courts[court] = { a: teams.a, b: teams.b, t: now, diff: teams.diff };
     return waits;
   }
   function refreshNext(s) {
     const ok =
-      s.next && s.next.length === 4 && s.next.every((id) => P(s, id).status === 'in' && !playing(s).has(id));
+      s.next &&
+      s.next.length === 4 &&
+      s.next.every((id) => getPlayer(s, id).status === 'in' && !onCourtIds(s).has(id));
     if (ok) return;
-    s.next = waiting(s).filter((p) => !p.rest).length >= 6 ? pick(s) : null; // 人少時等打完再排
+    s.next = waiting(s).filter((p) => !p.justOff).length >= 6 ? pick(s) : null; // 人少時等打完再排
   }
   function fill(s, court, now) {
     // 空場補人
@@ -274,25 +291,25 @@ const Engine = (() => {
   }
   function start(s, order, now) {
     // 首輪：照報到順序
-    for (let c = 0; c < s.on.length && order.length >= 4 * (c + 1); c++) {
+    for (let c = 0; c < s.courts.length && order.length >= 4 * (c + 1); c++) {
       const ids = order.slice(4 * c, 4 * c + 4);
       begin(s, c, ids, now);
     }
     // 首輪是同時開打的，begin() 途中累加的等待不算數
     for (const p of s.players) {
-      p.w = 0;
-      p.mw = 0;
+      p.waited = 0;
+      p.maxWaited = 0;
     }
     refreshNext(s);
   }
   function release(s, court, now) {
-    const m = s.on[court];
+    const m = s.courts[court];
     if (!m) return;
     s.log.push({ c: (s.label || [])[court] || court + 1, a: m.a, b: m.b, t: m.t, e: now, diff: m.diff });
-    s.on[court] = null;
+    s.courts[court] = null;
     for (const id of [...m.a, ...m.b]) {
-      P(s, id).w = 0;
-      P(s, id).rest = true;
+      getPlayer(s, id).waited = 0;
+      getPlayer(s, id).justOff = true;
     }
   }
   function finish(s, court, now) {
@@ -308,35 +325,35 @@ const Engine = (() => {
   }
   function swap(s, court, id, pause, now) {
     // 換掉場上一人，由系統補最適合的
-    const m = s.on[court],
+    const m = s.courts[court],
       stay = [...m.a, ...m.b].filter((x) => x !== id);
-    const p = P(s, id);
+    const p = getPlayer(s, id);
     undoCount(s, m);
-    s.on[court] = null;
+    s.courts[court] = null;
     for (const x of [...stay, id]) {
-      P(s, x).g--;
-      P(s, x).real--;
+      getPlayer(s, x).fairCount--;
+      getPlayer(s, x).playedCount--;
     }
     if (pause) p.status = 'pause';
     const ids = pick(s, stay, [id]);
     const re = ids || [...stay, id];
     if (!ids) p.status = 'in';
-    const save = s.players.map((x) => [x.w, x.rest]);
+    const save = s.players.map((x) => [x.waited, x.justOff]);
     begin(s, court, re, m.t);
     s.players.forEach((x, i) => {
-      if (!re.includes(x.id)) [x.w, x.rest] = save[i];
+      if (!re.includes(x.id)) [x.waited, x.justOff] = save[i];
     });
     refreshNext(s);
     return !!ids;
   }
   function setStatus(s, id, status) {
-    const p = P(s, id);
+    const p = getPlayer(s, id);
     if (p.status === status) return;
     if (status === 'in') {
       const o = active(s);
-      if (o.length) p.g = Math.max(p.g, Math.min(...o.map((x) => x.g)));
-      p.w = 0;
-      p.rest = false;
+      if (o.length) p.fairCount = Math.max(p.fairCount, Math.min(...o.map((x) => x.fairCount)));
+      p.waited = 0;
+      p.justOff = false;
     }
     p.status = status;
     refreshNext(s);
@@ -359,9 +376,9 @@ const Engine = (() => {
     add,
     refreshNext,
     waiting,
-    playing,
+    onCourtIds,
     active,
-    waitCap,
+    maxWait,
     split,
     pick,
   };
