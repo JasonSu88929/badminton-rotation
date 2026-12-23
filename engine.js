@@ -60,8 +60,9 @@ const Engine = (() => {
   });
   // id 等於陣列位置，所以不能從 players 刪人，要離開就改 status
   function create(list, courts) {
+    for (const p of list) if (!p.status) throw new Error(`create()：${p.name} 沒有 status`);
     return {
-      players: list.map((p, i) => player(i, p.name, p.lv, p.status || 'in')),
+      players: list.map((p, i) => player(i, p.name, p.lv, p.status)),
       courts: Array(courts).fill(null),
       met: {},
       mate: {},

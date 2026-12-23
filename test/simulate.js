@@ -23,6 +23,8 @@ const CASES = [
   { people: 24, courts: 3, gap: 0.01, wait: 0.01, level: 0.02, met: 9 },
   { people: 40, courts: 5, gap: 0.01, wait: 0.01, level: 0.01, met: 9 },
   { people: 32, courts: 4, gap: 0.05, wait: 0.03, level: 0.02, met: 9, changes: true },
+  // 新增的放最後，放中間會改變後面各組的亂數
+  { people: 48, courts: 4, gap: 0.01, wait: 0.01, level: 0.01, met: 6 },
 ];
 
 // 固定的亂數，讓每次執行結果一樣
@@ -60,7 +62,7 @@ function randomChange(s, now) {
 
 function playNight({ people, courts, changes }) {
   const levels = [...shuffle(LEVELS), ...shuffle(LEVELS)].slice(0, people);
-  const s = Engine.create(levels.map((lv, i) => ({ name: 'p' + i, lv })), courts);
+  const s = Engine.create(levels.map((lv, i) => ({ name: 'p' + i, lv, status: 'in' })), courts);
   Engine.start(s, shuffle(s.players.map((p) => p.id)), 0);
 
   const r = { matches: 0, gap: 0, wait: 0, level: 0, again: 0, longest: 0 };

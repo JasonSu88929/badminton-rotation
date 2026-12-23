@@ -43,13 +43,13 @@ const tests = {
   },
 
   '分隊會選兩隊總和最接近的'() {
-    const s = Engine.create([5, 7, 4, 6].map((lv) => ({ name: 'x', lv })), 1);
+    const s = Engine.create([5, 7, 4, 6].map((lv) => ({ name: 'x', lv, status: 'in' })), 1);
     assert.equal(Engine.split(s, s.players).diff, 0);
   },
 
   '寧可重複同場，也不排兩隊總和差超過 2 的'() {
     // 3、3、3、6 怎麼分都差 3。5 級那位跟大家都同場過 5 次，軟性扣分很高，但仍然要選他
-    const s = Engine.create([3, 3, 3, 6, 5].map((lv) => ({ name: 'x', lv })), 1);
+    const s = Engine.create([3, 3, 3, 6, 5].map((lv) => ({ name: 'x', lv, status: 'in' })), 1);
     for (const id of [0, 1, 2, 3]) s.met[`${id}-4`] = 5;
     assert.ok(Engine.pick(s).includes(4));
   },
@@ -115,7 +115,7 @@ const tests = {
 
 function night(people, courts) {
   const levels = [3, 4, 5, 5, 6, 7];
-  const list = Array.from({ length: people }, (_, i) => ({ name: 'p' + i, lv: levels[i % 6] }));
+  const list = Array.from({ length: people }, (_, i) => ({ name: 'p' + i, lv: levels[i % 6], status: 'in' }));
   const s = Engine.create(list, courts);
   Engine.start(s, s.players.map((p) => p.id), 0);
   return s;

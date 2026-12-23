@@ -41,7 +41,7 @@
 ~~~~~~~~~~~~~
 候補：
 01. `;
-  const KEY = 'badminton-v1';
+  const KEY = 'badminton-v2'; // 欄位改名後舊存檔不相容，換新的 key
   let A = { text: SAMPLE, set: null, s: null, undo: [], tab: 'court' },
     lock = {},
     tt;
