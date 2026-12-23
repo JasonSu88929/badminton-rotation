@@ -280,7 +280,9 @@ const Engine = (() => {
       const k = key(...t);
       s.mate[k] = (s.mate[k] || 0) + 1;
     }
-    s.courts[court] = { a: teams.a, b: teams.b, t: now, diff: teams.diff };
+    // 開打當下兩隊的等級總和，之後改等級也不影響這場的紀錄
+    const sum = (t) => t.reduce((n, id) => n + getPlayer(s, id).lv, 0);
+    s.courts[court] = { a: teams.a, b: teams.b, t: now, diff: teams.diff, sumA: sum(teams.a), sumB: sum(teams.b) };
     return waits;
   }
   function refreshNext(s) {
@@ -317,7 +319,16 @@ const Engine = (() => {
   function release(s, court, now) {
     const m = s.courts[court];
     if (!m) return;
-    s.log.push({ c: (s.label || [])[court] || court + 1, a: m.a, b: m.b, t: m.t, e: now, diff: m.diff });
+    s.log.push({
+      c: (s.label || [])[court] || court + 1,
+      a: m.a,
+      b: m.b,
+      t: m.t,
+      e: now,
+      diff: m.diff,
+      sumA: m.sumA,
+      sumB: m.sumB,
+    });
     s.courts[court] = null;
     for (const id of [...m.a, ...m.b]) {
       getPlayer(s, id).waited = 0;

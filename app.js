@@ -74,15 +74,14 @@
     $('dlg').showModal();
   };
 
+  // 點名畫面。補等級的輸入框只在 setup() 重建；改值時只呼叫 setupRest()，輸入框才不會失去焦點
   function setup() {
     const u = A.set;
     $('ready').hidden = !u;
     if (!u) return;
-    $('cn').textContent = u.courts;
-    const first = Math.min(u.courts, Math.floor(u.order.length / 4)) * 4;
-    const miss = u.players.filter((p) => p.lv === null);
-    $('lvfix').innerHTML = miss.length
-      ? `<p class="bad" style="margin-top:12px">這幾位沒寫等級，請補上：</p>` +
+    const fixing = u.players.some((p) => p.lv === null || p.fix);
+    $('lvfix').innerHTML = fixing
+      ? `<p class="bad" id="lvfixmsg" style="margin-top:12px">這幾位沒寫等級，請補上：</p>` +
         u.players
           .map((p, i) =>
             p.lv === null || p.fix
@@ -91,6 +90,14 @@
           )
           .join('')
       : '';
+    setupRest();
+  }
+  function setupRest() {
+    const u = A.set;
+    $('cn').textContent = u.courts;
+    const first = Math.min(u.courts, Math.floor(u.order.length / 4)) * 4;
+    const miss = u.players.filter((p) => p.lv === null);
+    if ($('lvfixmsg')) $('lvfixmsg').hidden = !miss.length;
     $('roll').innerHTML = u.players
       .map((p, i) => {
         const o = u.order.indexOf(i);
@@ -210,7 +217,7 @@
         .reverse()
         .map(
           (m) =>
-            `<div><span class="dim">${m.c} 場<br>${Math.max(1, Math.round((m.e - m.t) / 6e4))} 分</span><span>${names(m.a)}（${sum(m.a)}）<br>對 ${names(m.b)}（${sum(m.b)}）</span></div>`,
+            `<div><span class="dim">${m.c} 場<br>${Math.max(1, Math.round((m.e - m.t) / 6e4))} 分</span><span>${names(m.a)}（${m.sumA}）<br>對 ${names(m.b)}（${m.sumB}）</span></div>`,
         )
         .join('') || '<p class="dim">還沒有打完的場次</p>';
     save();
@@ -231,6 +238,15 @@
   }
   const acts = {
     read() {
+      if (A.set && A.set.order.length)
+        return dlg(
+          `<h2>重新讀取名單？</h2><p class="dim">已經點名 ${A.set.order.length} 人，重新讀取會清掉點名。</p>`,
+          [['reread', '重新讀取', 'go']],
+        );
+      acts.reread();
+    },
+    reread() {
+      if ($('dlg').open) $('dlg').close();
       const r = Engine.parse($('paste').value);
       if (!r.players.length) {
         $('readmsg').textContent = '讀不到名單，每行要像「01. 小明 5」';
@@ -463,7 +479,8 @@
     const i = e.target.dataset.fix,
       v = parseFloat(e.target.value);
     A.set.players[i].lv = v > 0 ? v : null;
-    render();
+    setupRest();
+    save();
   });
   $('addf').addEventListener('submit', (e) => {
     e.preventDefault();
