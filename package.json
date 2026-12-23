@@ -1,0 +1,12 @@
+{
+  "name": "badminton-rotation",
+  "version": "1.0.0",
+  "private": true,
+  "description": "羽球團練即時排場工具",
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node test/unit.js && node test/simulate.js",
+    "simulate": "node test/simulate.js 60"
+  }
+}

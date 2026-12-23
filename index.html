@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <title>羽球排場</title>
+    <meta
+      name="description"
+      content="羽球團練的即時排場工具：貼上 LINE 接龍，打完一場按一下，自動排出下一組。"
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="in">
+        <div>
+          <h1>羽球排場</h1>
+          <p id="sub">貼上接龍，點名後開打</p>
+        </div>
+        <div class="row" style="flex: none; flex-wrap: nowrap">
+          <button id="undo" data-act="undo" hidden>復原</button><button data-act="reset">重置</button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section id="v-setup">
+        <h2>貼上 LINE 接龍</h2>
+        <textarea
+          id="paste"
+          rows="9"
+          aria-label="LINE 接龍文字"
+          placeholder="整段貼上，會自動讀出場地數、名字和等級"
+        ></textarea>
+        <div class="row" style="margin-top: 10px">
+          <button class="go" data-act="read">讀取名單</button><button data-act="clear">清空</button
+          ><span id="readmsg" class="dim"></span>
+        </div>
+        <div id="ready" hidden>
+          <h2>場地數</h2>
+          <div class="row step">
+            <button data-act="cm" aria-label="減一面">−</button><b id="cn">4</b
+            ><button data-act="cp" aria-label="加一面">＋</button>
+          </div>
+          <h2>點名</h2>
+          <p class="dim">誰到了就點誰，先到的先上首輪（黃色）。沒點到的算還沒到，之後可以再加入。</p>
+          <div class="row" style="margin-top: 10px">
+            <button data-act="all">其餘全到，隨機排</button><button data-act="none">重新點名</button>
+          </div>
+          <div id="lvfix"></div>
+          <div id="roll"></div>
+          <div class="row" style="margin-top: 18px">
+            <button class="go" id="start" data-act="start" style="min-height: 52px; padding-inline: 32px">
+              開打</button
+            ><span id="startmsg" class="dim"></span>
+          </div>
+        </div>
+      </section>
+
+      <section id="v-court" hidden>
+        <div id="next">
+          <p>下一組預備</p>
+          <div id="nextt"></div>
+        </div>
+        <div id="courts"></div>
+        <h2 id="waith">場下等待</h2>
+        <div id="wait"></div>
+        <div class="row" style="margin-top: 24px">
+          <button data-act="copy">複製目前場次</button><button data-act="addcourt">加一面場</button>
+        </div>
+      </section>
+
+      <section id="v-list" hidden>
+        <h2>中途加入</h2>
+        <form id="addf">
+          <input id="an" placeholder="名字" aria-label="名字" autocomplete="off" /><input
+            id="al"
+            type="number"
+            inputmode="decimal"
+            min="1"
+            max="20"
+            step="0.5"
+            placeholder="等級"
+            aria-label="等級"
+          /><button class="go">加入</button>
+        </form>
+        <div id="backup" class="row" style="margin-top: 10px"></div>
+        <h2>名單</h2>
+        <p class="dim">點名字可以改等級。要休息或早退按「暫停」，回來時會從當時最少的場數接著排。</p>
+        <div id="list"></div>
+      </section>
+
+      <section id="v-stats" hidden>
+        <div id="stat"></div>
+        <h2>每人上場次數</h2>
+        <p class="dim" id="dist"></p>
+        <div class="row" style="margin: 12px 0 6px">
+          <button data-act="sort" id="sort"></button><button data-act="copystat">複製統計</button>
+        </div>
+        <div id="bars"></div>
+      </section>
+      <section id="v-log" hidden>
+        <h2>打完的場次</h2>
+        <div id="log"></div>
+      </section>
+    </main>
+
+    <nav hidden>
+      <div class="in">
+        <button data-tab="court">場地</button><button data-tab="list">名單</button
+        ><button data-tab="stats">統計</button><button data-tab="log">紀錄</button>
+      </div>
+    </nav>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="dlg"></dialog>
+
+    <script src="engine.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
