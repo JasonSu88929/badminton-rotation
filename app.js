@@ -1,5 +1,4 @@
-// 畫面與操作。排場邏輯都在 engine.js，這裡只負責顯示、按鈕和存檔。
-// 流程：acts 裡的動作改變狀態 A，然後 render() 依狀態重畫整頁。
+// 畫面與操作：支援繳費報到、開打後手動指定場上人員、中途補登記繳費
 {
   const $ = (i) => document.getElementById(i),
     esc = (t) => String(t).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
@@ -41,11 +40,12 @@
 ~~~~~~~~~~~~~
 候補：
 01. `;
-  const KEY = 'badminton-v2'; // 欄位改名後舊存檔不相容，換新的 key
+  const KEY = 'badminton-v2';
   let A = { text: SAMPLE, set: null, s: null, undo: [], tab: 'court' },
     lock = {},
     assignState = null,
     tt;
+
   const save = () => {
     try {
       localStorage.setItem(KEY, JSON.stringify(A));
@@ -75,7 +75,10 @@
     if (!$('dlg').open) $('dlg').showModal();
   };
 
-  // 點名畫面。補等級的輸入框只在 setup() 重建；改值時只呼叫 setupRest()，輸入框才不會失去焦點
+  function names(t) {
+    return t.map(nm).join('、');
+  }
+
   function setup() {
     const u = A.set;
     $('ready').hidden = !u;
@@ -96,52 +99,65 @@
   function setupRest() {
     const u = A.set;
     $('cn').textContent = u.courts;
+    const paidSet = new Set(u.paid || u.order || []);
     const miss = u.players.filter((p) => p.lv === null);
     if ($('lvfixmsg')) $('lvfixmsg').hidden = !miss.length;
     $('roll').innerHTML = u.players
       .map((p, i) => {
-        const o = u.order.indexOf(i);
-        return `<button data-act="roll" data-i="${i}" aria-pressed="${o >= 0}" class="${o < 0 ? '' : 'on'}"><b>${esc(p.name)}</b><span>${p.lv ?? '?'}</span><small>${o < 0 ? '還沒到' : '已到／可排隊'}</small></button>`;
+        const isPaid = paidSet.has(i);
+        return `<button data-act="roll" data-i="${i}" aria-pressed="${isPaid}" class="${isPaid ? 'on' : ''}"><b>${esc(p.name)}</b><span>${p.lv ?? '?'}</span><small>${isPaid ? '已繳費' : '未繳費'}</small></button>`;
       })
       .join('');
     $('start').disabled = miss.length > 0;
-    $('startmsg').textContent = `已到 ${u.order.length} 人` + (miss.length > 0 ? '，請先補上等級' : '（開打後再指定場上人員）');
+    $('startmsg').textContent =
+      `已繳費 ${paidSet.size} / ${u.players.length} 人` +
+      (miss.length > 0 ? '，請先補齊缺漏的等級' : '（開始後再指定場上人員，亦可隨時補登記繳費）');
   }
+
   function renderAssignDialog() {
     if (!assignState || !A.s) return;
-    const s = A.s,
-      c = assignState.court,
-      w = Engine.waiting(s),
-      valid = new Set(w.map((p) => p.id));
-    assignState.picked = assignState.picked.filter((id) => valid.has(id));
-    const picked = assignState.picked,
-      selSet = new Set(picked);
+    const s = A.s;
+    const c = assignState.court;
+    const w = Engine.waiting(s);
+    const validWaitIds = new Set(w.map((p) => p.id));
+    assignState.picked = assignState.picked.filter((id) => validWaitIds.has(id));
+    const picked = assignState.picked;
+    const pickedSet = new Set(picked);
+
     const grid = w.length
-      ? '<div class="assign-grid">' +
+      ? `<div class="grid-cards" style="margin-top:12px">` +
         w
           .sort((a, b) => b.waited - a.waited || a.id - b.id)
-          .map(
-            (p) =>
-              `<button data-act="pickplayer" data-i="${p.id}" aria-pressed="${selSet.has(p.id)}" class="${selSet.has(p.id) ? 'sel' : ''}"><b>${esc(p.name)}</b><span>${p.lv}</span><small>${selSet.has(p.id) ? '已選取' : p.justOff ? '剛下場' : p.playedCount ? '等了 ' + p.waited + ' 場' : '場下等待'}</small></button>`,
-          )
+          .map((p) => {
+            const sel = pickedSet.has(p.id);
+            return `<button data-act="pickplayer" data-i="${p.id}" aria-pressed="${sel}" class="${sel ? 'sel' : ''}"><b>${esc(p.name)}</b><span>${p.lv}</span><small>${sel ? '已選取' : p.justOff ? '剛下場' : p.playedCount ? '等了 ' + p.waited + ' 場' : '尚未上場'}</small></button>`;
+          })
           .join('') +
-        '</div>'
-      : '<p class="dim" style="margin-top:12px">目前沒有在場下等待的球友</p>';
-    const preview =
-      picked.length === 4
-        ? (() => {
-            const t = Engine.split(s, picked.map(N));
-            return `<p style="margin-top:12px"><b>分隊預覽：</b>${names(t.a)}（${sum(t.a)}）對 ${names(t.b)}（${sum(t.b)}）</p>`;
-          })()
+        `</div>`
+      : `<p class="dim" style="margin-top:12px">目前沒有已繳費且在場下等待的球友。</p>`;
+
+    let preview = '';
+    if (picked.length === 4) {
+      const opts = Engine.splitOptions(s, picked.map(N));
+      const idx = assignState.splitIdx % opts.length;
+      const team = opts[idx];
+      preview = `<div class="pick-preview"><div><div class="dim">分隊預覽（差 ${team.diff}）</div><strong>${names(team.a)}（${sum(team.a)}）對 ${names(team.b)}（${sum(team.b)}）</strong></div><button data-act="cyclesplit">切換分隊</button></div>`;
+    }
+
+    const needMoreHint =
+      w.length < 4
+        ? `<p class="bad" style="margin-top:10px;font-size:14px">目前場下已繳費等待人數不足 4 人，請先到「繳費」分頁補登記已付費球友。</p>`
         : '';
+
     dlg(
-      `<h2>指定 ${s.label[c]} 場上場人員</h2><p class="dim">請從場下等待的球友中點選 4 人（已選 ${picked.length} / 4 人）</p>${grid}${preview}`,
-      [['confirmassign', `確認上場（${picked.length}/4）`, 'go', picked.length !== 4]],
+      `<h2>指定 ${s.label[c]} 場上場人員</h2><p class="dim">請從已繳費且等待中的球友中點選 4 人（已選 ${picked.length} / 4 人）</p>${needMoreHint}${grid}${preview}`,
+      [
+        ['confirmassign', `確認安排上 ${s.label[c]} 場（${picked.length}/4）`, 'go', picked.length !== 4],
+        ['gocheckin', '去「繳費」分頁補登記'],
+      ],
     );
   }
-  function names(t) {
-    return t.map(nm).join('、');
-  }
+
   function stats() {
     const s = A.s,
       d = A.asc ? 1 : -1;
@@ -153,17 +169,55 @@
       }))
       .sort((a, b) => d * (a.playedCount - b.playedCount) || a.id - b.id);
   }
+
+  function renderCheckin(s, on) {
+    const unpaid = s.players.filter((p) => !p.paid);
+    const paid = s.players.filter((p) => p.paid);
+    $('checkin-summary').textContent = `已繳費 ${paid.length} / ${s.players.length} 人，尚未繳費 ${unpaid.length} 人。登記後會從目前最少的場數接續排隊。`;
+    $('unpaid-grid').innerHTML = unpaid.length
+      ? unpaid
+          .map(
+            (p) =>
+              `<button data-act="pay" data-i="${p.id}"><b>${esc(p.name)}</b><span>${p.lv}</span><small>點此登記繳費</small></button>`,
+          )
+          .join('')
+      : '<p class="dim">名單上的球友皆已繳費</p>';
+
+    $('checkin-backup').innerHTML = s.backup.length
+      ? '<span class="dim">候補名單（點擊直接繳費加入）：</span>' +
+        s.backup
+          .map((b, i) => `<button data-act="bk" data-i="${i}">${esc(b.name)} ${b.lv ?? ''}</button>`)
+          .join('')
+      : '';
+
+    $('paid-grid').innerHTML = paid.length
+      ? paid
+          .map((p) => {
+            const st =
+              p.status === 'pause'
+                ? '已繳費・暫停中'
+                : on.has(p.id)
+                  ? '已繳費・場上'
+                  : p.playedCount
+                    ? `已繳費・已打 ${p.playedCount} 場`
+                    : '已繳費・等待中';
+            return `<button data-act="paidcard" data-i="${p.id}" class="on${p.status === 'pause' ? ' muted' : ''}"><b>${esc(p.name)}</b><span>${p.lv}</span><small>${st}</small></button>`;
+          })
+          .join('')
+      : '<p class="dim">尚無已繳費球友</p>';
+  }
+
   function render() {
     const s = A.s;
     $('v-setup').hidden = !!s;
     document.querySelector('nav').hidden = !s;
     $('undo').hidden = !s || !A.undo.length;
-    for (const t of ['court', 'list', 'stats', 'log']) {
+    for (const t of ['court', 'checkin', 'list', 'stats', 'log']) {
       $('v-' + t).hidden = !s || A.tab !== t;
       document.querySelector(`[data-tab=${t}]`).setAttribute('aria-current', A.tab === t);
     }
     if (!s) {
-      $('sub').textContent = '貼上接龍，點名後開打';
+      $('sub').textContent = '貼上接龍，先登記已繳費人員';
       setup();
       save();
       return;
@@ -171,26 +225,36 @@
     const act = Engine.active(s),
       w = Engine.waiting(s),
       cap = Engine.maxWait(s),
+      on = Engine.onCourtIds(s),
+      unpaidCount = s.players.filter((p) => !p.paid).length,
       now = Date.now();
+
+    $('nav-checkin').textContent = unpaidCount ? `繳費(${unpaidCount})` : '繳費';
     $('sub').textContent =
-      `在場 ${act.length} 人，${s.courts.length} 面場，已開 ${s.log.length + s.courts.filter((x) => x).length} 場`;
+      `已繳費在場 ${act.length} 人（未繳 ${unpaidCount} 人），${s.courts.length} 面場，已開 ${s.log.length + s.courts.filter((x) => x).length} 場`;
+
     if (s.next) {
       const teams = Engine.split(s, s.next.map(N));
       $('nextt').innerHTML = `${names(teams.a)}<i>對</i>${names(teams.b)}`;
-    } else
+    } else {
       $('nextt').textContent =
-        w.length >= 4 || s.courts.some((x) => x) ? '場下人不多，有場打完再決定' : '人數不足';
+        w.length >= 4 || s.courts.some((x) => x)
+          ? '請在空場手動指定上場人員，或等有場打完再排'
+          : '已繳費等待人數不足 4 人，請先補登記繳費';
+    }
+
     $('courts').innerHTML = s.courts
       .map((m, c) => {
         const l = s.label[c];
         if (!m)
-          return `<div><div class="top"><b>${l} 場</b><button data-act="drop" data-c="${c}">收掉這面場</button></div><div class="court">${LINES}<div class="empty"><div class="empty-actions"><button class="go" data-act="openassign" data-c="${c}">指定場上 4 人</button><button class="ghost" data-act="fill" data-c="${c}" ${w.length < 4 ? 'disabled' : ''}>${w.length < 4 ? '等待人數不足 4 人' : '開新的一場'}</button></div></div></div></div>`;
+          return `<div><div class="top"><b>${l} 場</b><button data-act="drop" data-c="${c}">收掉這面場</button></div><div class="court">${LINES}<div class="empty"><div class="empty-actions"><button class="go" data-act="openassign" data-c="${c}">指定場上 4 人</button><button class="ghost" data-act="fill" data-c="${c}" ${w.length < 4 ? 'disabled' : ''}>系統自動排</button></div>${w.length < 4 ? `<small style="background:var(--mat);padding:2px 6px">目前場下已繳費等待 ${w.length} 人</small>` : ''}</div></div></div>`;
         const side = (t) =>
           `<div class="side">${t.map((i) => `<button data-act="who" data-c="${c}" data-i="${i}" title="換人或暫停"><span>${nm(i)}</span><small>${N(i).lv} 級</small></button>`).join('')}</div>`;
         return `<div><div class="top"><b>${l} 場</b><span class="dim">等級 ${sum(m.a)}：${sum(m.b)}，已打 <span data-t="${m.t}">${Math.max(0, Math.floor((now - m.t) / 6e4))}</span> 分</span><button data-act="close1" data-c="${c}">收場</button></div><div class="court">${LINES}${side(m.a)}${side(m.b)}</div><button class="go" data-act="done" data-c="${c}" ${lock[c] > now ? 'disabled' : ''}>${lock[c] > now ? '換好了' : '打完，換下一組'}</button></div>`;
       })
       .join('');
-    $('waith').textContent = `場下等待 ${w.length} 人`;
+
+    $('waith').textContent = `場下等待 ${w.length} 人（已繳費）`;
     const nx = new Set(s.next || []);
     $('wait').innerHTML =
       [...w]
@@ -200,20 +264,24 @@
             `<span class="${p.waited >= cap ? 'hot' : ''}">${esc(p.name)}<small>${nx.has(p.id) ? '預備' : p.justOff ? '剛下場' : '等了 ' + p.waited + ' 場'}</small></span>`,
         )
         .join('') || '<p class="dim">沒有人在等</p>';
-    const on = Engine.onCourtIds(s);
+
+    renderCheckin(s, on);
+
     $('list').innerHTML = [...s.players]
-      .sort((a, b) => (a.status !== 'in') - (b.status !== 'in') || a.id - b.id)
+      .sort((a, b) => (a.status !== 'in') - (b.status !== 'in') || (a.paid !== b.paid ? b.paid - a.paid : a.id - b.id))
       .map(
         (p) =>
-          `<div class="li ${p.status === 'in' ? '' : 'off'}"><button data-act="edit" data-i="${p.id}" style="border:0;background:none;text-align:left;padding:4px 0"><b>${esc(p.name)}</b> <span class="dim">${p.lv} 級，${p.status === 'late' ? '還沒到' : p.status !== 'in' ? '暫停' : on.has(p.id) ? '場上' : '等了 ' + p.waited + ' 場'}</span></button><span class="n">${p.playedCount}<small> 場</small></span>${p.status === 'in' ? `<button data-act="pause" data-i="${p.id}" ${on.has(p.id) ? 'disabled' : ''}>暫停</button>` : `<button class="go" data-act="back" data-i="${p.id}">${p.status === 'late' ? '到了' : '回來'}</button>`}</div>`,
+          `<div class="li ${p.status === 'in' ? '' : 'off'}"><button data-act="edit" data-i="${p.id}" style="border:0;background:none;text-align:left;padding:4px 0"><b>${esc(p.name)}</b> <span class="dim">${p.lv} 級，${!p.paid ? '未繳費' : p.status !== 'in' ? '已繳費・暫停' : on.has(p.id) ? '已繳費・場上' : '已繳費・等了 ' + p.waited + ' 場'}</span></button><span class="n">${p.playedCount}<small> 場</small></span>${p.status === 'in' ? `<button data-act="pause" data-i="${p.id}" ${on.has(p.id) ? 'disabled' : ''}>暫停</button>` : `<button class="go" data-act="back" data-i="${p.id}">${!p.paid ? '登記繳費' : '回來'}</button>`}</div>`,
       )
       .join('');
+
     $('backup').innerHTML = s.backup.length
       ? '<span class="dim">候補：</span>' +
         s.backup
           .map((b, i) => `<button data-act="bk" data-i="${i}">${esc(b.name)} ${b.lv ?? ''}</button>`)
           .join('')
       : '';
+
     const pl = act.filter((p) => p.playedCount),
       met = pl.map(
         (p) => Object.keys(s.met).filter((k) => s.met[k] > 0 && k.split('-').includes(String(p.id))).length,
@@ -233,11 +301,12 @@
     re.forEach((n) => (ct[n] = (ct[n] || 0) + 1));
     $('dist').textContent =
       '在場的人：' +
-      Object.keys(ct)
-        .sort((a, b) => b - a)
-        .map((n) => `${n} 場有 ${ct[n]} 人`)
-        .join('、') +
-      '。正在打的那場也算在內。';
+      (Object.keys(ct).length
+        ? Object.keys(ct)
+            .sort((a, b) => b - a)
+            .map((n) => `${n} 場有 ${ct[n]} 人`)
+            .join('、') + '。正在打的那場也算在內。'
+        : '尚無在場人員。');
     $('bars').innerHTML = st
       .map(
         (p) =>
@@ -254,6 +323,7 @@
         .join('') || '<p class="dim">還沒有打完的場次</p>';
     save();
   }
+
   const show = (o) => {
     A.tab = o;
     render();
@@ -268,11 +338,12 @@
     lock = {};
     Engine.refreshNext(s);
   }
+
   const acts = {
     read() {
-      if (A.set && A.set.order.length)
+      if (A.set && (A.set.paid || []).length)
         return dlg(
-          `<h2>重新讀取名單？</h2><p class="dim">已經點名 ${A.set.order.length} 人，重新讀取會清掉點名。</p>`,
+          `<h2>重新讀取名單？</h2><p class="dim">已經登記 ${A.set.paid.length} 人繳費，重新讀取會清掉目前的繳費勾選。</p>`,
           [['reread', '重新讀取', 'go']],
         );
       acts.reread();
@@ -288,7 +359,7 @@
         courts: r.courts || 4,
         players: r.players.map((p) => ({ ...p, fix: p.lv === null })),
         backup: r.backup,
-        order: [],
+        paid: [],
       };
       $('readmsg').textContent =
         `讀到 ${r.players.length} 人` +
@@ -310,21 +381,27 @@
       A.set.courts = Math.min(12, A.set.courts + 1);
     },
     roll(d) {
-      const o = A.set.order,
-        k = o.indexOf(+d.i);
-      k < 0 ? o.push(+d.i) : o.splice(k, 1);
+      const paid = A.set.paid || (A.set.paid = []);
+      const idx = +d.i,
+        k = paid.indexOf(idx);
+      k < 0 ? paid.push(idx) : paid.splice(k, 1);
     },
     all() {
-      const o = A.set.order;
-      for (let i = 0; i < A.set.players.length; i++) if (!o.includes(i)) o.push(i);
+      A.set.paid = A.set.players.map((_, i) => i);
     },
     none() {
-      A.set.order = [];
+      A.set.paid = [];
     },
     start() {
       const u = A.set;
+      const paidSet = new Set(u.paid || u.order || []);
       A.s = Engine.create(
-        u.players.map((p, i) => ({ name: p.name, lv: p.lv, status: u.order.includes(i) ? 'in' : 'late' })),
+        u.players.map((p, i) => ({
+          name: p.name,
+          lv: p.lv,
+          status: paidSet.has(i) ? 'in' : 'late',
+          paid: paidSet.has(i),
+        })),
         u.courts,
       );
       A.s.label = A.s.courts.map((_, i) => i + 1);
@@ -332,30 +409,82 @@
       Engine.start(A.s, [], Date.now());
       A.undo = [];
       A.tab = 'court';
+      toast('已進入場地，請在各面空場指定上場人員（或按系統自動排）');
       scrollTo(0, 0);
     },
     openassign(d) {
-      assignState = { court: +d.c, picked: [] };
+      assignState = { court: +d.c, picked: [], splitIdx: 0 };
       renderAssignDialog();
     },
     pickplayer(d) {
       if (!assignState) return;
-      const id = +d.i,
-        k = assignState.picked.indexOf(id);
-      if (k >= 0) assignState.picked.splice(k, 1);
-      else if (assignState.picked.length < 4) assignState.picked.push(id);
-      else return toast('最多選 4 人，請先取消其中一位');
+      const id = +d.i;
+      const k = assignState.picked.indexOf(id);
+      if (k >= 0) {
+        assignState.picked.splice(k, 1);
+      } else {
+        if (assignState.picked.length >= 4) return toast('最多選 4 人，請先取消其中一位');
+        assignState.picked.push(id);
+      }
+      assignState.splitIdx = 0;
+      renderAssignDialog();
+    },
+    cyclesplit() {
+      if (!assignState || assignState.picked.length !== 4) return;
+      assignState.splitIdx = (assignState.splitIdx + 1) % 3;
       renderAssignDialog();
     },
     confirmassign() {
       if (!assignState || assignState.picked.length !== 4) return;
+      const s = A.s;
       const c = assignState.court;
+      const opts = Engine.splitOptions(s, assignState.picked.map(N));
+      const chosen = opts[assignState.splitIdx % opts.length];
       mark();
-      if (!Engine.assign(A.s, c, assignState.picked, Date.now())) {
+      const ok = Engine.assign(s, c, assignState.picked, Date.now(), { a: chosen.a, b: chosen.b });
+      if (!ok) {
         A.undo.pop();
-        toast('指定上場失敗');
-      } else toast(`${A.s.label[c]} 場已開打`);
+        toast('指定上場失敗，請確認這 4 位皆為已繳費且未在場上');
+      } else {
+        toast(`${s.label[c]} 場已指定開打`);
+      }
       assignState = null;
+      $('dlg').close();
+    },
+    gocheckin() {
+      assignState = null;
+      if ($('dlg').open) $('dlg').close();
+      A.tab = 'checkin';
+      scrollTo(0, 0);
+    },
+    pay(d) {
+      const id = +d.i;
+      mark();
+      Engine.setPaid(A.s, id, true);
+      toast(`${N(id).name} 已登記繳費並加入排隊`);
+    },
+    paidcard(d) {
+      const id = +d.i,
+        p = N(id);
+      const on = Engine.onCourtIds(A.s);
+      if (on.has(id) || p.playedCount > 0) {
+        toast(`${p.name} 已經上場或有對戰紀錄，若要休息請到「名單」按暫停`);
+        return;
+      }
+      dlg(`<h2>${esc(p.name)}</h2><p class="dim">這位球友尚未上場，要取消他的繳費登記並移回未繳費名單嗎？</p>`, [
+        [`unpay" data-i="${id}`, '取消繳費登記', 'go'],
+      ]);
+    },
+    unpay(d) {
+      const id = +d.i;
+      mark();
+      const ok = Engine.setPaid(A.s, id, false);
+      if (!ok) {
+        A.undo.pop();
+        toast('無法取消繳費（已上場或有紀錄）');
+      } else {
+        toast(`${N(id).name} 已改回未繳費`);
+      }
       $('dlg').close();
     },
     done(d) {
@@ -415,7 +544,7 @@
       mark();
       s.courts.push(null);
       s.label.push(Math.max(...s.label) + 1);
-      if (Engine.waiting(s).filter((p) => !p.justOff).length >= 4) Engine.fill(s, s.courts.length - 1, Date.now());
+      toast(`已新增 ${s.label[s.label.length - 1]} 場（空場，可手動指定或自動排）`);
     },
     pause(d) {
       mark();
@@ -423,21 +552,30 @@
       toast(N(+d.i).name + ' 暫停');
     },
     back(d) {
+      const id = +d.i,
+        wasUnpaid = !N(id).paid;
       mark();
-      Engine.setStatus(A.s, +d.i, 'in');
-      toast(N(+d.i).name + ' 加入排隊');
+      Engine.setPaid(A.s, id, true);
+      Engine.setStatus(A.s, id, 'in');
+      toast(N(id).name + (wasUnpaid ? ' 已登記繳費並加入排隊' : ' 加入排隊'));
     },
     bk(d) {
       const b = A.s.backup[d.i];
       if (b.lv === null) {
-        $('an').value = b.name;
-        $('al').focus();
+        if (A.tab === 'checkin') {
+          $('an2').value = b.name;
+          $('al2').focus();
+        } else {
+          $('an').value = b.name;
+          $('al').focus();
+        }
+        toast('候補未填等級，請補上等級後加入');
         return;
       }
       mark();
       A.s.backup.splice(d.i, 1);
       Engine.add(A.s, b.name, b.lv);
-      toast(b.name + ' 加入排隊');
+      toast(b.name + ' 已登記繳費並加入排隊');
     },
     edit(d) {
       dlg(
@@ -457,12 +595,13 @@
     reset() {
       dlg('<h2>要重置嗎？</h2><p class="dim">重置後不能復原。</p>', [
         ['wipe', '全部清空，包含接龍名單', 'go'],
-        ...(A.s ? [['again', '只清比賽，留名單重新點名']] : []),
+        ...(A.s ? [['again', '只清比賽，留名單重新登記繳費']] : []),
       ]);
     },
     wipe() {
       A = { text: '', set: null, s: null, undo: [], tab: 'court' };
       lock = {};
+      assignState = null;
       $('paste').value = '';
       $('readmsg').textContent = '';
       $('dlg').close();
@@ -475,15 +614,16 @@
         courts: s.courts.length,
         players: s.players.map((p) => ({ name: p.name, lv: p.lv })),
         backup: s.backup,
-        order: [],
+        paid: s.players.filter((p) => p.paid).map((p) => p.id),
       };
       A.s = null;
       A.undo = [];
       A.tab = 'court';
       lock = {};
-      $('readmsg').textContent = `名單 ${A.set.players.length} 人`;
+      assignState = null;
+      $('readmsg').textContent = `名單 ${A.set.players.length} 人（已保留先前的繳費勾選）`;
       $('dlg').close();
-      toast('比賽已清除，請重新點名');
+      toast('比賽已清除，可調整繳費名單後重新開始');
       scrollTo(0, 0);
     },
     sort() {
@@ -513,6 +653,22 @@
       );
     },
   };
+
+  function handleAddSubmit(nameId, lvId) {
+    return (e) => {
+      e.preventDefault();
+      const n = $(nameId).value.trim(),
+        v = parseFloat($(lvId).value);
+      if (!n || !(v > 0)) return toast('名字和等級都要填');
+      mark();
+      A.s.backup = A.s.backup.filter((b) => b.name !== n);
+      Engine.add(A.s, n, v);
+      $(nameId).value = $(lvId).value = '';
+      toast(n + ' 已登記繳費並加入排隊');
+      render();
+    };
+  }
+
   document.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -520,7 +676,9 @@
     const f = acts[b.dataset.act];
     if (f) {
       f(b.dataset);
-      if (b.dataset.act !== 'openassign' && b.dataset.act !== 'pickplayer') render();
+      if (b.dataset.act !== 'openassign' && b.dataset.act !== 'pickplayer' && b.dataset.act !== 'cyclesplit') {
+        render();
+      }
     }
   });
   $('paste').addEventListener('input', (e) => {
@@ -534,18 +692,8 @@
     setupRest();
     save();
   });
-  $('addf').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const n = $('an').value.trim(),
-      v = parseFloat($('al').value);
-    if (!n || !(v > 0)) return toast('名字和等級都要填');
-    mark();
-    A.s.backup = A.s.backup.filter((b) => b.name !== n);
-    Engine.add(A.s, n, v);
-    $('an').value = $('al').value = '';
-    toast(n + ' 加入排隊');
-    render();
-  });
+  $('addf').addEventListener('submit', handleAddSubmit('an', 'al'));
+  $('addf-checkin').addEventListener('submit', handleAddSubmit('an2', 'al2'));
   setInterval(
     () =>
       document

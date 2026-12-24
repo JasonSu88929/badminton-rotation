@@ -5,7 +5,7 @@
     <title>羽球排場</title>
     <meta
       name="description"
-      content="羽球團練的即時排場工具：貼上 LINE 接龍，打完一場按一下，自動排出下一組。"
+      content="羽球團練的即時排場工具：貼上 LINE 接龍，登記繳費後開打，支援開打後手動指定場上人員與中途補登記繳費。"
     />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link
@@ -19,7 +19,7 @@
       <div class="in">
         <div>
           <h1>羽球排場</h1>
-          <p id="sub">貼上接龍，點名後開打</p>
+          <p id="sub">貼上接龍，先登記已繳費人員</p>
         </div>
         <div class="row" style="flex: none; flex-wrap: nowrap">
           <button id="undo" data-act="undo" hidden>復原</button><button data-act="reset">重置</button>
@@ -46,16 +46,18 @@
             <button data-act="cm" aria-label="減一面">−</button><b id="cn">4</b
             ><button data-act="cp" aria-label="加一面">＋</button>
           </div>
-          <h2>點名</h2>
-          <p class="dim">誰已到／已繳費就點誰，這裡只記錄可進輪轉的名單，不直接排首輪場地；開打後再於場地指定誰先上場。</p>
+          <h2>繳費登記（不指定球場）</h2>
+          <p class="dim">
+            點擊球友只作為「已繳費／可排隊」依據，不會直接排上場地。開始進入場地後再指定誰在場上，且開打後隨時可再補充登記後續繳費的人。
+          </p>
           <div class="row" style="margin-top: 10px">
-            <button data-act="all">全部點名</button><button data-act="none">重新點名</button>
+            <button data-act="all">全部標記已繳費</button><button data-act="none">清空繳費勾選</button>
           </div>
           <div id="lvfix"></div>
-          <div id="roll"></div>
+          <div id="roll" class="grid-cards"></div>
           <div class="row" style="margin-top: 18px">
             <button class="go" id="start" data-act="start" style="min-height: 52px; padding-inline: 32px">
-              開打</button
+              開始進入排場</button
             ><span id="startmsg" class="dim"></span>
           </div>
         </div>
@@ -67,16 +69,42 @@
           <div id="nextt"></div>
         </div>
         <div id="courts"></div>
-        <h2 id="waith">場下等待</h2>
-        <div id="wait"></div>
+        <div class="row" style="justify-content: space-between; margin-top: 28px">
+          <h2 id="waith" style="margin: 0">場下等待</h2>
+          <button data-tab="checkin">＋ 補登記繳費</button>
+        </div>
+        <div id="wait" style="margin-top: 10px"></div>
         <div class="row" style="margin-top: 24px">
           <button data-act="copy">複製目前場次</button><button data-act="addcourt">加一面場</button>
         </div>
       </section>
 
+      <section id="v-checkin" hidden>
+        <h2>補登記後續繳費</h2>
+        <p class="dim" id="checkin-summary"></p>
+        <h3 class="subh">未繳費／尚未報到（點擊即登記繳費並加入排隊）</h3>
+        <div id="unpaid-grid" class="grid-cards"></div>
+        <div id="checkin-backup" class="row" style="margin-top: 14px"></div>
+        <h3 class="subh">現場臨打新增（直接標記已繳費並加入排隊）</h3>
+        <form id="addf-checkin" class="addf">
+          <input id="an2" placeholder="名字" aria-label="名字" autocomplete="off" /><input
+            id="al2"
+            type="number"
+            inputmode="decimal"
+            min="1"
+            max="20"
+            step="0.5"
+            placeholder="等級"
+            aria-label="等級"
+          /><button class="go">繳費加入</button>
+        </form>
+        <h3 class="subh">已繳費名單（未上場前誤點可取消繳費）</h3>
+        <div id="paid-grid" class="grid-cards"></div>
+      </section>
+
       <section id="v-list" hidden>
         <h2>中途加入</h2>
-        <form id="addf">
+        <form id="addf" class="addf">
           <input id="an" placeholder="名字" aria-label="名字" autocomplete="off" /><input
             id="al"
             type="number"
@@ -86,11 +114,11 @@
             step="0.5"
             placeholder="等級"
             aria-label="等級"
-          /><button class="go">加入</button>
+          /><button class="go">繳費加入</button>
         </form>
         <div id="backup" class="row" style="margin-top: 10px"></div>
         <h2>名單</h2>
-        <p class="dim">點名字可以改等級。要休息或早退按「暫停」，回來時會從當時最少的場數接著排。</p>
+        <p class="dim">點名字可以改等級。要休息或早退按「暫停」，未繳費者可直接按「登記繳費」加入排隊。</p>
         <div id="list"></div>
       </section>
 
@@ -111,8 +139,11 @@
 
     <nav hidden>
       <div class="in">
-        <button data-tab="court">場地</button><button data-tab="list">名單</button
-        ><button data-tab="stats">統計</button><button data-tab="log">紀錄</button>
+        <button data-tab="court">場地</button>
+        <button data-tab="checkin" id="nav-checkin">繳費</button>
+        <button data-tab="list">名單</button>
+        <button data-tab="stats">統計</button>
+        <button data-tab="log">紀錄</button>
       </div>
     </nav>
     <div id="toast" role="status" hidden></div>

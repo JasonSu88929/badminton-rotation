@@ -134,6 +134,32 @@ const tests = {
       assert.equal(p.maxWaited, 0);
     }
   },
+
+  '開打後補登記繳費與未上場前取消繳費、自訂分隊'() {
+    const list = Array.from({ length: 10 }, (_, i) => ({
+      name: 'p' + i,
+      lv: 4 + (i % 3),
+      status: i < 8 ? 'in' : 'late',
+      paid: i < 8,
+    }));
+    const s = Engine.create(list, 1);
+    Engine.start(s, [], 0);
+    assert.ok(Engine.assign(s, 0, [0, 1, 2, 3], 1, { a: [0, 2], b: [1, 3] }));
+    assert.deepEqual(s.courts[0].a, [0, 2]);
+    assert.deepEqual(s.courts[0].b, [1, 3]);
+    for (let i = 0; i < 4; i++) Engine.finish(s, 0, i + 2);
+
+    const least = Math.min(...Engine.active(s).map((p) => p.fairCount));
+    assert.equal(Engine.setPaid(s, 8, true), true);
+    assert.equal(s.players[8].paid, true);
+    assert.equal(s.players[8].status, 'in');
+    assert.equal(s.players[8].fairCount, least);
+
+    // 尚未上場前可取消繳費，已打過球者不可取消
+    assert.equal(Engine.setPaid(s, 8, false), true);
+    assert.equal(s.players[8].paid, false);
+    assert.equal(Engine.setPaid(s, 0, false), false);
+  },
 };
 
 function night(people, courts) {
