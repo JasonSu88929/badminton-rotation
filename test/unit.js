@@ -111,6 +111,29 @@ const tests = {
     assert.equal(Engine.finish(s, 0, 1), null);
     assert.equal(s.courts[0], null);
   },
+
+  '開打時不指定首輪順序，場地先留空並可手動指定 4 人上場'() {
+    const list = Array.from({ length: 12 }, (_, i) => ({
+      name: 'p' + i,
+      lv: 4 + (i % 4),
+      status: i < 10 ? 'in' : 'late',
+    }));
+    const s = Engine.create(list, 2);
+    Engine.start(s, [], 0);
+    assert.deepEqual(s.courts, [null, null]);
+
+    // 包含還沒到的人應拒絕
+    assert.equal(Engine.assign(s, 0, [0, 1, 2, 10], 1), null);
+    // 手動指定兩面空場，首波逐場指定不累加場下等待
+    assert.ok(Engine.assign(s, 0, [2, 5, 7, 9], 1));
+    assert.ok(Engine.assign(s, 1, [0, 1, 3, 4], 2));
+    assert.equal(Engine.onCourtIds(s).size, 8);
+    assert.equal(Engine.assign(s, 1, [0, 1, 3, 4], 3), null);
+    for (const p of s.players) {
+      assert.equal(p.waited, 0);
+      assert.equal(p.maxWaited, 0);
+    }
+  },
 };
 
 function night(people, courts) {

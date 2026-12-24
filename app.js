@@ -44,6 +44,7 @@
   const KEY = 'badminton-v2'; // 欄位改名後舊存檔不相容，換新的 key
   let A = { text: SAMPLE, set: null, s: null, undo: [], tab: 'court' },
     lock = {},
+    assignState = null,
     tt;
   const save = () => {
     try {
@@ -69,9 +70,9 @@
     $('dlg').innerHTML =
       h +
       '<div class="b">' +
-      btns.map(([a, t, c]) => `<button class="${c || ''}" data-act="${a}">${t}</button>`).join('') +
+      btns.map(([a, t, c, dis]) => `<button class="${c || ''}" data-act="${a}" ${dis ? 'disabled' : ''}>${t}</button>`).join('') +
       '<button data-act="close">取消</button></div>';
-    $('dlg').showModal();
+    if (!$('dlg').open) $('dlg').showModal();
   };
 
   // 點名畫面。補等級的輸入框只在 setup() 重建；改值時只呼叫 setupRest()，輸入框才不會失去焦點
@@ -95,17 +96,48 @@
   function setupRest() {
     const u = A.set;
     $('cn').textContent = u.courts;
-    const first = Math.min(u.courts, Math.floor(u.order.length / 4)) * 4;
     const miss = u.players.filter((p) => p.lv === null);
     if ($('lvfixmsg')) $('lvfixmsg').hidden = !miss.length;
     $('roll').innerHTML = u.players
       .map((p, i) => {
         const o = u.order.indexOf(i);
-        return `<button data-act="roll" data-i="${i}" aria-pressed="${o >= 0}" class="${o < 0 ? '' : o < first ? 'first' : 'on'}"><b>${esc(p.name)}</b><span>${p.lv ?? '?'}</span><small>${o < 0 ? '還沒到' : o < first ? '首輪 ' + ((o >> 2) + 1) + ' 場' : '第 ' + (o + 1) + ' 個到'}</small></button>`;
+        return `<button data-act="roll" data-i="${i}" aria-pressed="${o >= 0}" class="${o < 0 ? '' : 'on'}"><b>${esc(p.name)}</b><span>${p.lv ?? '?'}</span><small>${o < 0 ? '還沒到' : '已到／可排隊'}</small></button>`;
       })
       .join('');
-    $('start').disabled = u.order.length < 4 || miss.length > 0;
-    $('startmsg').textContent = `已到 ${u.order.length} 人` + (u.order.length < 4 ? '，至少要 4 人' : '');
+    $('start').disabled = miss.length > 0;
+    $('startmsg').textContent = `已到 ${u.order.length} 人` + (miss.length > 0 ? '，請先補上等級' : '（開打後再指定場上人員）');
+  }
+  function renderAssignDialog() {
+    if (!assignState || !A.s) return;
+    const s = A.s,
+      c = assignState.court,
+      w = Engine.waiting(s),
+      valid = new Set(w.map((p) => p.id));
+    assignState.picked = assignState.picked.filter((id) => valid.has(id));
+    const picked = assignState.picked,
+      selSet = new Set(picked);
+    const grid = w.length
+      ? '<div class="assign-grid">' +
+        w
+          .sort((a, b) => b.waited - a.waited || a.id - b.id)
+          .map(
+            (p) =>
+              `<button data-act="pickplayer" data-i="${p.id}" aria-pressed="${selSet.has(p.id)}" class="${selSet.has(p.id) ? 'sel' : ''}"><b>${esc(p.name)}</b><span>${p.lv}</span><small>${selSet.has(p.id) ? '已選取' : p.justOff ? '剛下場' : p.playedCount ? '等了 ' + p.waited + ' 場' : '場下等待'}</small></button>`,
+          )
+          .join('') +
+        '</div>'
+      : '<p class="dim" style="margin-top:12px">目前沒有在場下等待的球友</p>';
+    const preview =
+      picked.length === 4
+        ? (() => {
+            const t = Engine.split(s, picked.map(N));
+            return `<p style="margin-top:12px"><b>分隊預覽：</b>${names(t.a)}（${sum(t.a)}）對 ${names(t.b)}（${sum(t.b)}）</p>`;
+          })()
+        : '';
+    dlg(
+      `<h2>指定 ${s.label[c]} 場上場人員</h2><p class="dim">請從場下等待的球友中點選 4 人（已選 ${picked.length} / 4 人）</p>${grid}${preview}`,
+      [['confirmassign', `確認上場（${picked.length}/4）`, 'go', picked.length !== 4]],
+    );
   }
   function names(t) {
     return t.map(nm).join('、');
@@ -152,7 +184,7 @@
       .map((m, c) => {
         const l = s.label[c];
         if (!m)
-          return `<div><div class="top"><b>${l} 場</b><button data-act="drop" data-c="${c}">收掉這面場</button></div><div class="court">${LINES}<div class="empty"><button class="go" data-act="fill" data-c="${c}" ${w.length < 4 ? 'disabled' : ''}>${w.length < 4 ? '等待人數不足 4 人' : '開新的一場'}</button></div></div></div>`;
+          return `<div><div class="top"><b>${l} 場</b><button data-act="drop" data-c="${c}">收掉這面場</button></div><div class="court">${LINES}<div class="empty"><div class="empty-actions"><button class="go" data-act="openassign" data-c="${c}">指定場上 4 人</button><button class="ghost" data-act="fill" data-c="${c}" ${w.length < 4 ? 'disabled' : ''}>${w.length < 4 ? '等待人數不足 4 人' : '開新的一場'}</button></div></div></div></div>`;
         const side = (t) =>
           `<div class="side">${t.map((i) => `<button data-act="who" data-c="${c}" data-i="${i}" title="換人或暫停"><span>${nm(i)}</span><small>${N(i).lv} 級</small></button>`).join('')}</div>`;
         return `<div><div class="top"><b>${l} 場</b><span class="dim">等級 ${sum(m.a)}：${sum(m.b)}，已打 <span data-t="${m.t}">${Math.max(0, Math.floor((now - m.t) / 6e4))}</span> 分</span><button data-act="close1" data-c="${c}">收場</button></div><div class="court">${LINES}${side(m.a)}${side(m.b)}</div><button class="go" data-act="done" data-c="${c}" ${lock[c] > now ? 'disabled' : ''}>${lock[c] > now ? '換好了' : '打完，換下一組'}</button></div>`;
@@ -283,13 +315,8 @@
       k < 0 ? o.push(+d.i) : o.splice(k, 1);
     },
     all() {
-      const o = A.set.order,
-        r = A.set.players.map((_, i) => i).filter((i) => !o.includes(i));
-      for (let i = r.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [r[i], r[j]] = [r[j], r[i]];
-      }
-      o.push(...r);
+      const o = A.set.order;
+      for (let i = 0; i < A.set.players.length; i++) if (!o.includes(i)) o.push(i);
     },
     none() {
       A.set.order = [];
@@ -302,10 +329,34 @@
       );
       A.s.label = A.s.courts.map((_, i) => i + 1);
       A.s.backup = u.backup;
-      Engine.start(A.s, u.order, Date.now());
+      Engine.start(A.s, [], Date.now());
       A.undo = [];
       A.tab = 'court';
       scrollTo(0, 0);
+    },
+    openassign(d) {
+      assignState = { court: +d.c, picked: [] };
+      renderAssignDialog();
+    },
+    pickplayer(d) {
+      if (!assignState) return;
+      const id = +d.i,
+        k = assignState.picked.indexOf(id);
+      if (k >= 0) assignState.picked.splice(k, 1);
+      else if (assignState.picked.length < 4) assignState.picked.push(id);
+      else return toast('最多選 4 人，請先取消其中一位');
+      renderAssignDialog();
+    },
+    confirmassign() {
+      if (!assignState || assignState.picked.length !== 4) return;
+      const c = assignState.court;
+      mark();
+      if (!Engine.assign(A.s, c, assignState.picked, Date.now())) {
+        A.undo.pop();
+        toast('指定上場失敗');
+      } else toast(`${A.s.label[c]} 場已開打`);
+      assignState = null;
+      $('dlg').close();
     },
     done(d) {
       const c = +d.c;
@@ -346,6 +397,7 @@
       $('dlg').close();
     },
     close() {
+      assignState = null;
       $('dlg').close();
     },
     close1(d) {
@@ -468,7 +520,7 @@
     const f = acts[b.dataset.act];
     if (f) {
       f(b.dataset);
-      render();
+      if (b.dataset.act !== 'openassign' && b.dataset.act !== 'pickplayer') render();
     }
   });
   $('paste').addEventListener('input', (e) => {

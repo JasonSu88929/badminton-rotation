@@ -84,7 +84,10 @@ const Engine = (() => {
     const onCourt = onCourtIds(s);
     return active(s).filter((p) => !onCourt.has(p.id));
   };
-  const minFairCount = (s) => Math.min(...active(s).map((p) => p.fairCount));
+  const minFairCount = (s) => {
+    const a = active(s);
+    return a.length ? Math.min(...a.map((p) => p.fairCount)) : 0;
+  };
   function maxWait(s) {
     return Math.max(1, Math.ceil((active(s).length - 4 * s.courts.length) / 4)) + 2;
   }
@@ -295,16 +298,45 @@ const Engine = (() => {
   }
   function fill(s, court, now) {
     // 空場補人
+    if (s.courts[court]) return null;
     refreshNext(s);
     const ids = s.next || pick(s);
     if (!ids) return null;
+    const initialWave = s.log.length === 0;
     s.next = null;
     const w = begin(s, court, ids, now);
+    if (initialWave) {
+      for (const p of s.players) {
+        p.waited = 0;
+        p.maxWaited = 0;
+      }
+    }
     refreshNext(s);
     return w;
   }
-  function start(s, order, now) {
-    // 首輪：照報到順序
+  function assign(s, court, ids, now) {
+    // 手動指定 4 人上空場
+    if (court < 0 || court >= s.courts.length || s.courts[court]) return null;
+    if (!Array.isArray(ids) || ids.length !== 4 || new Set(ids).size !== 4) return null;
+    const on = onCourtIds(s);
+    for (const id of ids) {
+      const p = getPlayer(s, id);
+      if (!p || p.status !== 'in' || on.has(id)) return null;
+    }
+    const initialWave = s.log.length === 0;
+    const w = begin(s, court, ids, now);
+    if (initialWave) {
+      for (const p of s.players) {
+        p.waited = 0;
+        p.maxWaited = 0;
+      }
+    }
+    if (s.next && s.next.some((id) => ids.includes(id))) s.next = null;
+    refreshNext(s);
+    return w;
+  }
+  function start(s, order = [], now = Date.now()) {
+    // 若傳入 order 則照報到順序上首輪；若傳空陣列則場地先留空，進入後手動指定
     for (let c = 0; c < s.courts.length && order.length >= 4 * (c + 1); c++) {
       const ids = order.slice(4 * c, 4 * c + 4);
       begin(s, c, ids, now);
@@ -391,6 +423,7 @@ const Engine = (() => {
     parse,
     create,
     start,
+    assign,
     finish,
     fill,
     release,
