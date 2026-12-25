@@ -44,6 +44,7 @@
   let A = { text: SAMPLE, set: null, s: null, undo: [], tab: 'court' },
     lock = {},
     assignState = null,
+    bindState = null,
     tt;
 
   const save = () => {
@@ -158,6 +159,71 @@
     );
   }
 
+  function renderBindDialog() {
+    if (!bindState || !A.s) return;
+    const s = A.s,
+      on = Engine.onCourtIds(s),
+      used = new Set((s.bindings || []).flat()),
+      act = Engine.active(s);
+    const validIds = new Set(act.filter((p) => !used.has(p.id)).map((p) => p.id));
+    bindState.picked = bindState.picked.filter((id) => validIds.has(id));
+    const picked = bindState.picked,
+      selSet = new Set(picked);
+
+    const grid = act.length
+      ? '<div class="grid-cards" style="margin-top:12px">' +
+        [...act]
+          .sort((a, b) => on.has(a.id) - on.has(b.id) || a.id - b.id)
+          .map((p) => {
+            const isUsed = used.has(p.id),
+              sel = selSet.has(p.id),
+              st = isUsed ? '已在其他綁定' : sel ? '已選取' : on.has(p.id) ? '目前場上' : p.justOff ? '剛下場' : '場下等待';
+            return `<button data-act="pickbind" data-i="${p.id}" aria-pressed="${sel}" class="${sel ? 'sel' : isUsed ? 'muted' : ''}" ${isUsed ? 'disabled' : ''}><b>${esc(p.name)}</b><span>${p.lv}</span><small>${st}</small></button>`;
+          })
+          .join('') +
+        '</div>'
+      : '<p class="dim" style="margin-top:12px">目前沒有已繳費在場的球友。</p>';
+
+    const ruleText =
+      picked.length < 2
+        ? `請點選 2～4 位下次要綁一起的球友（已選 ${picked.length} 人）`
+        : picked.length === 2
+          ? `<strong>2 人同隊：</strong>${names(picked)} 下次將強制分在同一隊搭檔（系統自動補另外 2 位對手）`
+          : picked.length === 3
+            ? `<strong>3 人同場：</strong>${names(picked)} 下次將強制排在同一場（系統自動補第 4 位球友）`
+            : `<strong>4 人同場：</strong>${names(picked)} 下次將直接這 4 人排在同一場開打`;
+
+    dlg(
+      `<h2>綁隊友（下次一起上場）</h2><p class="dim">點選 2、3 或 4 位球友；設定後為一次性綁定，下次一起上場後會自動解除。</p>${grid}<div class="bind-hint">${ruleText}</div>`,
+      [['confirmbind', `確認綁定（${picked.length} 人）`, 'go', picked.length < 2 || picked.length > 4]],
+    );
+  }
+
+  function renderBindings(s, on) {
+    const list = s.bindings || [];
+    $('bindings').hidden = !list.length;
+    if (!list.length) return;
+    $('bindings').innerHTML =
+      '<div class="bh">已預約綁定（下次一起上場後自動解除）</div><div class="blist">' +
+      list
+        .map((g, idx) => {
+          const mode = g.length === 2 ? '同隊' : '同場';
+          const anyOff = g.some((id) => N(id).status !== 'in');
+          const anyOnCourt = g.some((id) => on.has(id));
+          const anyJustOff = g.some((id) => N(id).justOff);
+          const status = anyOff
+            ? '<small class="bad">有成員未在場／暫停</small>'
+            : anyOnCourt
+              ? '<small>等場上結束</small>'
+              : anyJustOff
+                ? '<small>等剛下場休息</small>'
+                : '<small class="ready">已就緒，下次優先排</small>';
+          return `<div class="bchip"><span><b>${names(g)}</b> <small>（${g.length} 人${mode}）</small> ${status}</span><button data-act="unbind" data-i="${idx}" aria-label="取消綁定">✕</button></div>`;
+        })
+        .join('') +
+      '</div>';
+  }
+
   function stats() {
     const s = A.s,
       d = A.asc ? 1 : -1;
@@ -242,6 +308,7 @@
           ? '請在空場手動指定上場人員，或等有場打完再排'
           : '已繳費等待人數不足 4 人，請先補登記繳費';
     }
+    renderBindings(s, on);
 
     $('courts').innerHTML = s.courts
       .map((m, c) => {
@@ -256,12 +323,13 @@
 
     $('waith').textContent = `場下等待 ${w.length} 人（已繳費）`;
     const nx = new Set(s.next || []);
+    const boundIds = new Set((s.bindings || []).flat());
     $('wait').innerHTML =
       [...w]
         .sort((a, b) => nx.has(b.id) - nx.has(a.id) || b.waited - a.waited)
         .map(
           (p) =>
-            `<span class="${p.waited >= cap ? 'hot' : ''}">${esc(p.name)}<small>${nx.has(p.id) ? '預備' : p.justOff ? '剛下場' : '等了 ' + p.waited + ' 場'}</small></span>`,
+            `<span class="${p.waited >= cap ? 'hot' : ''}${boundIds.has(p.id) ? ' bound' : ''}">${esc(p.name)}<small>${nx.has(p.id) ? '預備' : p.justOff ? '剛下場' : '等了 ' + p.waited + ' 場'}${boundIds.has(p.id) ? '・已綁' : ''}</small></span>`,
         )
         .join('') || '<p class="dim">沒有人在等</p>';
 
@@ -453,9 +521,45 @@
     },
     gocheckin() {
       assignState = null;
+      bindState = null;
       if ($('dlg').open) $('dlg').close();
       A.tab = 'checkin';
       scrollTo(0, 0);
+    },
+    openbind() {
+      bindState = { picked: [] };
+      renderBindDialog();
+    },
+    pickbind(d) {
+      if (!bindState) return;
+      const id = +d.i,
+        k = bindState.picked.indexOf(id);
+      if (k >= 0) bindState.picked.splice(k, 1);
+      else if (bindState.picked.length < 4) bindState.picked.push(id);
+      else return toast('一組最多綁 4 人，請先取消其中一位');
+      renderBindDialog();
+    },
+    confirmbind() {
+      if (!bindState || bindState.picked.length < 2 || bindState.picked.length > 4) return;
+      mark();
+      const ok = Engine.addBinding(A.s, bindState.picked);
+      if (!ok) {
+        A.undo.pop();
+        toast('綁定失敗，請確認球友皆在場且未重複綁定');
+      } else {
+        const mode = bindState.picked.length === 2 ? '同隊' : '同場';
+        toast(`已綁定 ${bindState.picked.map((i) => N(i).name).join('、')} 下次${mode}`);
+      }
+      bindState = null;
+      $('dlg').close();
+    },
+    unbind(d) {
+      mark();
+      if (!Engine.removeBinding(A.s, +d.i)) {
+        A.undo.pop();
+        return;
+      }
+      toast('已取消該組綁定');
     },
     pay(d) {
       const id = +d.i;
@@ -527,6 +631,7 @@
     },
     close() {
       assignState = null;
+      bindState = null;
       $('dlg').close();
     },
     close1(d) {
@@ -602,6 +707,7 @@
       A = { text: '', set: null, s: null, undo: [], tab: 'court' };
       lock = {};
       assignState = null;
+      bindState = null;
       $('paste').value = '';
       $('readmsg').textContent = '';
       $('dlg').close();
@@ -621,6 +727,7 @@
       A.tab = 'court';
       lock = {};
       assignState = null;
+      bindState = null;
       $('readmsg').textContent = `名單 ${A.set.players.length} 人（已保留先前的繳費勾選）`;
       $('dlg').close();
       toast('比賽已清除，可調整繳費名單後重新開始');
@@ -676,7 +783,13 @@
     const f = acts[b.dataset.act];
     if (f) {
       f(b.dataset);
-      if (b.dataset.act !== 'openassign' && b.dataset.act !== 'pickplayer' && b.dataset.act !== 'cyclesplit') {
+      if (
+        b.dataset.act !== 'openassign' &&
+        b.dataset.act !== 'pickplayer' &&
+        b.dataset.act !== 'cyclesplit' &&
+        b.dataset.act !== 'openbind' &&
+        b.dataset.act !== 'pickbind'
+      ) {
         render();
       }
     }

@@ -69,6 +69,7 @@ const Engine = (() => {
       mate: {},
       log: [],
       next: null,
+      bindings: [],
     };
   }
   const getPlayer = (s, id) => s.players[id];
@@ -94,8 +95,21 @@ const Engine = (() => {
   }
 
   // ---------- 分隊與軟性扣分 ----------
+  function validSplitsFor(s, q) {
+    const qIds = new Set(q.map((p) => p.id));
+    const mustPairs = (s.bindings || []).filter((g) => g.length === 2 && g.every((id) => qIds.has(id)));
+    if (!mustPairs.length) return SPLITS;
+    const ok = SPLITS.filter(([a, b, c, d]) => {
+      const teamA = [q[a].id, q[b].id],
+        teamB = [q[c].id, q[d].id];
+      return mustPairs.every(
+        ([x, y]) => (teamA.includes(x) && teamA.includes(y)) || (teamB.includes(x) && teamB.includes(y)),
+      );
+    });
+    return ok.length ? ok : SPLITS;
+  }
   function splitOptions(s, q) {
-    return SPLITS.map(([a, b, c, d]) => {
+    return validSplitsFor(s, q).map(([a, b, c, d]) => {
       const diff = Math.abs(q[a].lv + q[b].lv - q[c].lv - q[d].lv);
       const mates = (s.mate[key(q[a].id, q[b].id)] || 0) + (s.mate[key(q[c].id, q[d].id)] || 0);
       return {
@@ -109,7 +123,7 @@ const Engine = (() => {
   }
   function split(s, q) {
     let best = null;
-    for (const [a, b, c, d] of SPLITS) {
+    for (const [a, b, c, d] of validSplitsFor(s, q)) {
       const diff = Math.abs(q[a].lv + q[b].lv - q[c].lv - q[d].lv);
       const mates = (s.mate[key(q[a].id, q[b].id)] || 0) + (s.mate[key(q[c].id, q[d].id)] || 0);
       const option = {
@@ -179,9 +193,22 @@ const Engine = (() => {
       const j = Math.floor(Math.random() * (i + 1));
       [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
     }
-    if (candidates.length > 24)
-      candidates = candidates.sort((x, y) => x.fairCount - y.fairCount || y.waited - x.waited).slice(0, 24);
     const base = [...must.map((id) => getPlayer(s, id)), ...forced];
+    const activeBindings = (s.bindings || []).filter(
+      (g) => g.length >= 2 && g.length <= 4 && g.every((id) => getPlayer(s, id)?.status === 'in'),
+    );
+    const poolIds = new Set([...base.map((p) => p.id), ...candidates.map((p) => p.id)]);
+    const readyBindings = activeBindings.filter(
+      (g) => g.every((id) => poolIds.has(id)) && g.filter((id) => !base.some((p) => p.id === id)).length <= need,
+    );
+    if (candidates.length > 24) {
+      const keepIds = new Set(readyBindings.flat());
+      const pri = candidates.filter((p) => keepIds.has(p.id));
+      const rest = candidates
+        .filter((p) => !keepIds.has(p.id))
+        .sort((x, y) => x.fairCount - y.fairCount || y.waited - x.waited);
+      candidates = [...pri, ...rest].slice(0, Math.max(24, pri.length));
+    }
     const activePlayers = active(s);
     const least = minFairCount(s);
     const notPlayedThisRound = activePlayers.filter((p) => p.fairCount === least);
@@ -208,12 +235,28 @@ const Engine = (() => {
       const again = mix ? q.filter((p) => p.justOff).length : 0;
       if (again > 2) return;
 
+      // 0. 綁定完整度：盡量不拆散綁定組，且優先排已就緒的綁定組
+      let broken = 0;
+      let matchedBinds = 0;
+      if (activeBindings.length) {
+        const qIds = new Set(q.map((p) => p.id));
+        for (const g of activeBindings) {
+          let hit = 0;
+          for (const id of g) if (qIds.has(id)) hit++;
+          if (hit > 0 && hit < g.length) broken++;
+          else if (hit === g.length) matchedBinds++;
+        }
+      }
+      if (best && broken > best[0]) return;
+      const bindMiss = readyBindings.length && matchedBinds === 0 ? 1 : 0;
+      if (best && broken === best[0] && bindMiss > best[1]) return;
+
       const leastAfter = notPlayedThisRound.every(inQ)
         ? Math.min(...activePlayers.map((p) => p.fairCount + inQ(p)))
         : least;
       let gap = 0;
       for (const p of q) gap += Math.max(0, p.fairCount + 1 - leastAfter - 1);
-      if (best && gap > best[0]) return;
+      if (best && broken === best[0] && bindMiss === best[1] && gap > best[2]) return;
 
       let over = 0;
       const deadline = Array(cap + 1).fill(0);
@@ -228,7 +271,7 @@ const Engine = (() => {
         mustPlay += deadline[n];
         over += Math.max(0, mustPlay - 4 * (n + 1));
       }
-      if (best && gap === best[0] && over > best[1]) return;
+      if (best && broken === best[0] && bindMiss === best[1] && gap === best[2] && over > best[3]) return;
 
       let { bad, soft } = cachedMatchCost(q);
       soft += again * AGAIN;
@@ -239,7 +282,7 @@ const Engine = (() => {
         soft += leftover.soft;
       }
 
-      const score = [gap, over, bad, soft];
+      const score = [broken, bindMiss, gap, over, bad, soft];
       if (!best || less(score, best)) {
         best = score;
         bestQ = q;
@@ -289,6 +332,10 @@ const Engine = (() => {
       s.mate[k] = (s.mate[k] || 0) + 1;
     }
     s.courts[court] = { a: teams.a, b: teams.b, t: now, diff: teams.diff, sumA: sum(teams.a), sumB: sum(teams.b) };
+    // 一次性綁定：只要該綁定組所有成員一起上場了，就自動消耗解除
+    if (s.bindings && s.bindings.length) {
+      s.bindings = s.bindings.filter((g) => !g.every((id) => inQ.has(id)));
+    }
     return waits;
   }
   function refreshNext(s) {
@@ -298,7 +345,10 @@ const Engine = (() => {
       s.next.length === 4 &&
       s.next.every((id) => getPlayer(s, id).status === 'in' && !on.has(id));
     if (ok) return;
-    s.next = waiting(s).filter((p) => !p.justOff).length >= 6 ? pick(s) : null;
+    const rested = waiting(s).filter((p) => !p.justOff);
+    const restedIds = new Set(rested.map((p) => p.id));
+    const hasReady4 = (s.bindings || []).some((g) => g.length === 4 && g.every((id) => restedIds.has(id)));
+    s.next = rested.length >= 6 || hasReady4 ? pick(s) : null;
   }
   function fill(s, court, now) {
     if (s.courts[court]) return null;
@@ -434,6 +484,29 @@ const Engine = (() => {
     refreshNext(s);
     return true;
   }
+  // 新增一次性綁定（2 人強制同隊，3~4 人強制同場，下次一起上場後自動解除）
+  function addBinding(s, ids) {
+    if (!Array.isArray(ids) || ids.length < 2 || ids.length > 4) return false;
+    const uniq = [...new Set(ids)];
+    if (uniq.length !== ids.length) return false;
+    if (!s.bindings) s.bindings = [];
+    const used = new Set(s.bindings.flat());
+    for (const id of uniq) {
+      const p = getPlayer(s, id);
+      if (!p || p.status !== 'in' || used.has(id)) return false;
+    }
+    s.bindings.push(uniq);
+    s.next = null;
+    refreshNext(s);
+    return true;
+  }
+  function removeBinding(s, index) {
+    if (!s.bindings || index < 0 || index >= s.bindings.length) return false;
+    s.bindings.splice(index, 1);
+    s.next = null;
+    refreshNext(s);
+    return true;
+  }
   function add(s, name, lv) {
     const p = player(s.players.length, name, lv, 'new', true);
     s.players.push(p);
@@ -451,6 +524,8 @@ const Engine = (() => {
     swap,
     setStatus,
     setPaid,
+    addBinding,
+    removeBinding,
     add,
     refreshNext,
     waiting,

@@ -160,6 +160,80 @@ const tests = {
     assert.equal(s.players[8].paid, false);
     assert.equal(Engine.setPaid(s, 0, false), false);
   },
+
+  '綁 2 人：下次強制同隊搭檔，上場後自動解除'() {
+    // 故意挑兩個高等級 9、8 綁一起（原本平衡分隊一定會拆開），驗證強制同隊
+    const list = [9, 8, 5, 5, 5, 5, 6, 6, 4, 4, 5, 6].map((lv, i) => ({
+      name: 'p' + i,
+      lv,
+      status: 'in',
+      paid: true,
+    }));
+    const s = Engine.create(list, 1);
+    Engine.start(s, [4, 5, 6, 7], 0);
+    assert.equal(Engine.addBinding(s, [0, 1]), true);
+    // 重複綁到同一個人應被拒絕
+    assert.equal(Engine.addBinding(s, [1, 2]), false);
+
+    Engine.finish(s, 0, 10);
+    const m = s.courts[0];
+    const sameTeam =
+      (m.a.includes(0) && m.a.includes(1)) || (m.b.includes(0) && m.b.includes(1));
+    assert.ok(sameTeam, '綁 2 人必須分在同一隊');
+    assert.equal(s.bindings.length, 0, '上場後一次性綁定應自動解除');
+  },
+
+  '綁 3 人與綁 4 人：下次強制同場，系統自動補人並在開打後解除'() {
+    const list = Array.from({ length: 16 }, (_, i) => ({
+      name: 'p' + i,
+      lv: 4 + (i % 4),
+      status: 'in',
+      paid: true,
+    }));
+    const s = Engine.create(list, 2);
+    Engine.start(s, [0, 1, 2, 3, 4, 5, 6, 7], 0);
+
+    // 綁 3 人 [8, 9, 10]
+    assert.equal(Engine.addBinding(s, [8, 9, 10]), true);
+    Engine.finish(s, 0, 10);
+    const c0 = onCourt(s, 0);
+    assert.ok([8, 9, 10].every((id) => c0.includes(id)), '綁 3 人必須排在同一場');
+    assert.equal(s.bindings.length, 0);
+
+    // 從剩餘未上場的場下等待者中挑 4 人綁定
+    const four = Engine.waiting(s)
+      .filter((p) => !p.justOff)
+      .slice(0, 4)
+      .map((p) => p.id)
+      .sort((a, b) => a - b);
+    assert.equal(four.length, 4);
+    assert.equal(Engine.addBinding(s, four), true);
+    Engine.finish(s, 1, 20);
+    assert.deepEqual(onCourt(s, 1), four);
+    assert.equal(s.bindings.length, 0);
+  },
+
+  '綁定成員在場上時，場下隊友不先單獨被排走，且支援取消綁定'() {
+    const list = Array.from({ length: 16 }, (_, i) => ({
+      name: 'p' + i,
+      lv: 5,
+      status: 'in',
+      paid: true,
+    }));
+    const s = Engine.create(list, 2);
+    Engine.start(s, [0, 1, 2, 3, 4, 5, 6, 7], 0);
+
+    // 0 在 0 場上，8 在場下，綁定 [0, 8]
+    assert.equal(Engine.addBinding(s, [0, 8]), true);
+    // 1 場先打完，此時 0 還在 0 場上，系統不該把 8 單獨拉上 1 場
+    Engine.finish(s, 1, 10);
+    assert.ok(!onCourt(s, 1).includes(8), '隊友還在場上時不應拆散綁定單獨排 8 上場');
+    assert.equal(s.bindings.length, 1);
+
+    // 取消綁定後可恢復自由排場
+    assert.equal(Engine.removeBinding(s, 0), true);
+    assert.equal(s.bindings.length, 0);
+  },
 };
 
 function night(people, courts) {
